@@ -1,0 +1,162 @@
+.practice-tools {
+  gap: 12px;
+  padding-block: 14px;
+}
+.practice-tabs.row {
+  gap: 5px;
+}
+.practice-tabs button {
+  border-color: transparent;
+  color: var(--muted);
+}
+.practice-tabs button[aria-pressed="true"] {
+  background: var(--soft);
+  color: var(--blue);
+  font-weight: 600;
+}
+.practice-filter {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 145px;
+  gap: 10px;
+}
+.practice-list.grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr));
+}
+.practice-list article {
+  gap: 12px;
+}
+.practice-list article > button {
+  margin-top: auto;
+  min-height: 42px;
+}
+.practice-people {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.practice-list .practice-people {
+  order: 1;
+}
+.practice-list article > :is(small, b, button) {
+  order: 2;
+}
+.practice-critical,
+.tag.practice-rework {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 9%, var(--card));
+}
+.practice-critical {
+  font-size: 12px;
+  padding: 3px 6px;
+  border-radius: 5px;
+  white-space: nowrap;
+}
+.practice-success,
+.tag.practice-passed {
+  color: var(--green);
+}
+.tag.practice-passed {
+  background: color-mix(in srgb, var(--green) 10%, var(--card));
+}
+dialog:has(.practice-detail) {
+  width: min(680px, 94vw);
+}
+.practice-detail.stack {
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.practice-detail form {
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+  gap: 12px;
+}
+.practice-detail form button {
+  min-height: 44px;
+}
+.practice-step-edit,
+.practice-score,
+.practice-steps li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+}
+.practice-step-edit {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: end;
+}
+.practice-step-edit .check,
+.practice-step-edit .icon {
+  min-height: 44px;
+}
+.practice-score {
+  grid-template-columns: minmax(0, 1fr) 94px;
+}
+.practice-steps {
+  display: grid;
+  gap: 8px;
+  margin: 8px 0;
+  padding: 0;
+  counter-reset: step;
+}
+.practice-steps li {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+.practice-steps li::before {
+  counter-increment: step;
+  content: counter(step);
+  color: var(--blue);
+  background: var(--soft);
+  border-radius: 50%;
+  font-size: 12px;
+  width: 24px;
+  line-height: 24px;
+  text-align: center;
+}
+.practice-history details {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  margin-top: 9px;
+}
+.practice-history summary {
+  cursor: pointer;
+  padding: 11px 14px;
+  font-weight: 600;
+}
+.practice-history summary small {
+  display: inline-block;
+  font-weight: 400;
+}
+.practice-notes {
+  display: grid;
+  gap: 10px;
+  padding: 12px 14px;
+  background: var(--bg);
+  border-radius: 0 0 8px 8px;
+}
+.practice-notes p {
+  white-space: pre-wrap;
+}
+@media (max-width: 540px) {
+  .practice-tabs button {
+    padding: 9px 7px;
+    font-size: 13px;
+  }
+  .practice-filter {
+    grid-template-columns: minmax(0, 1fr) 114px;
+    gap: 6px;
+  }
+  .practice-step-edit {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0;
+  }
+  .practice-step-edit label:first-child {
+    grid-column: 1/-1;
+  }
+  .practice-history summary small {
+    display: block;
+    margin-left: 18px;
+  }
+}

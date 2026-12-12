@@ -6,7 +6,7 @@ from sqlalchemy.exc import IntegrityError
 
 from backend.db import engine
 
-from . import auth, exams, excel, files, learning, org, training
+from . import auth, exams, excel, files, learning, org, practice, training
 
 app = FastAPI(
     title="MotorLearn", version="0.3.0", openapi_url="/api/openapi.json", docs_url=None, redoc_url=None
@@ -48,4 +48,5 @@ app.include_router(files.router)
 app.include_router(learning.router)
 app.include_router(exams.router)
 app.include_router(training.router)
+app.include_router(practice.router)
 app.include_router(excel.router)

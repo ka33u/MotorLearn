@@ -1,3 +1,4 @@
+import { practiceStatus, practiceUrl } from "./PracticeStatus";
 import {
   ArrowRight,
   BookOpenCheck,
@@ -182,7 +183,13 @@ export function Home() {
               return (
                 <Link
                   key={t.id}
-                  to={next ? studyUrl(next.course) : "/tasks"}
+                  to={
+                    t.practice
+                      ? practiceUrl(t.practice)
+                      : next
+                        ? studyUrl(next.course)
+                        : "/tasks"
+                  }
                   className="entry"
                 >
                   <CalendarDays />
@@ -197,9 +204,11 @@ export function Home() {
                       </span>
                     ) : (
                       <span>
-                        {t.learned && exams
-                          ? exams + " 场考试待通过"
-                          : "查看任务详情"}
+                        {t.practice
+                          ? practiceStatus(t.practice)
+                          : t.learned && exams
+                            ? exams + " 场考试待通过"
+                            : "查看任务详情"}
                       </span>
                     )}
                   </div>
@@ -290,6 +299,24 @@ export function Profile() {
                   : "未通过",
         }}
       />
+      {all.some((t) => t.practice) && (
+        <>
+          <h2>实操记录</h2>
+          <Table
+            rows={all.filter((t) => t.practice)}
+            cols={{
+              项目: "title",
+              指派时间: (r) => date(r.created),
+              本轮结果: (r) => practiceStatus(r.practice),
+              历次记录: (r) => (
+                <Link className="link" to={practiceUrl(r.practice)}>
+                  查看带教与复评
+                </Link>
+              ),
+            }}
+          />
+        </>
+      )}
       <h2>个人笔记</h2>
       <Table
         rows={learning.data.notes}

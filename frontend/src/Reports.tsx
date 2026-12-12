@@ -1,3 +1,5 @@
+import { Link } from "react-router-dom";
+import { practiceStatus } from "./PracticeStatus";
 import { useState } from "react";
 import { Download, Plus } from "lucide-react";
 import {
@@ -159,6 +161,11 @@ export function Reports() {
           导出 Excel
         </a>
         {assign && (
+          <Link className="btn" to="/practice">
+            实操带教
+          </Link>
+        )}
+        {assign && (
           <button onClick={() => set(true)} className="primary">
             <Plus />
             下发培训
@@ -262,7 +269,11 @@ export function Reports() {
           close={() => view(undefined)}
         >
           <div className="stack">
-            <small>关联课程累计学习 {span(detail.seconds)}</small>
+            {detail.practice ? (
+              <p>实操进度　{practiceStatus(detail.practice)}</p>
+            ) : (
+              <small>关联课程累计学习 {span(detail.seconds)}</small>
+            )}
             {detail.courses.map((c: Row) => (
               <p key={c.id}>
                 {c.title}　{c.done ? "已完成" : "未完成"}

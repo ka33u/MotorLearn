@@ -21,7 +21,7 @@ def main():
     parser.add_argument("--server", type=Path, default=BASE)
     parser.add_argument("--screens", type=Path)
     suites = parser.add_mutually_exclusive_group()
-    for name in ("reader", "slides", "recognition"):
+    for name in ("reader", "slides", "recognition", "practice"):
         suites.add_argument(
             "--" + name, dest="suite", action="store_const", const=name, help=f"运行 {name}.mjs"
         )

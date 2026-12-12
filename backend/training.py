@@ -25,6 +25,7 @@ from .models import (
     Unit,
     User,
 )
+from .practice import practice_status
 
 router = APIRouter(prefix="/api")
 
@@ -111,7 +112,12 @@ def describe(s, en):
             }
         )
     learned = all(c["done"] for c in courses)
-    done = learned and all(e["passed"] for e in exams)
+    practice = practice_status(s, en.id) if not courses and not exams else None
+    done = (
+        practice["status"] == "passed"
+        if practice
+        else bool(courses or exams) and learned and all(e["passed"] for e in exams)
+    )
     return {
         **fields(en, "task", "user"),
         "title": p.title,
@@ -119,6 +125,7 @@ def describe(s, en):
         "due": t.due,
         "courses": courses,
         "exams": exams,
+        "practice": practice,
         "learned": learned,
         "done": done,
         "seconds": round(seconds, 1),
@@ -148,7 +155,11 @@ def remind(s: DB, u: Actor, tid: int):
                 s,
                 Message,
                 user=en.user,
-                body=f"培训提醒：《{info['title']}》尚未完成，请及时学习和考试。",
+                body=(
+                    f"实操提醒：《{info['title']}》尚未通过，请在实操带教中查看进度。"
+                    if info["practice"]
+                    else f"培训提醒：《{info['title']}》尚未完成，请及时学习和考试。"
+                ),
             )
             count += 1
     audit(s, u, "培训催办", tid)
@@ -221,9 +232,20 @@ def report(
                 "关联课程累计有效秒",
                 "课程完成数",
                 "考试成绩",
+                "实操进度",
+                "本轮实操分数",
+                "关键项否决",
             ]
         )
         for r in rows:
+            practice = r["practice"]
+            states = {
+                "assigned": "待提交",
+                "submitted": "待导师评价",
+                "reviewed": "待考评",
+                "rework": "需返工",
+                "passed": "已通过",
+            }
             history = "；".join(
                 e["title"]
                 + " / "
@@ -242,12 +264,17 @@ def report(
                     r["seconds"],
                     sum(c["done"] for c in r["courses"]),
                     history,
+                    states[practice["status"]] if practice else "",
+                    practice["score"] if practice else None,
+                    ("是" if practice["veto"] else "否")
+                    if practice and practice["score"] is not None
+                    else "",
                 ]
             )
             for cell in sheet[sheet.max_row]:
                 if isinstance(cell.value, str):
                     cell.data_type = "s"
-        for col in "ABCDEFGHIJ":
+        for col in "ABCDEFGHIJKLM":
             sheet.column_dimensions[col].width = 24
         stream = BytesIO()
         book.save(stream)

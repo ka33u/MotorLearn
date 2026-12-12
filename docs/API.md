@@ -27,3 +27,8 @@ GET /excel/employees 下载员工模板，GET /excel/questions 下载题库模�
 
 访问授权额外返回 watermark。审计中的「课件预览」记录版本和短码，不应把短码作为凭证。签名路径下，只有 info.adaptive 为真时才提供 master.m3u8。info.steps 按页码字符串列出可用分步图片数量，step-页码-序号.png 的页码从 1 开始，序号从 0 开始。
 自动字幕的 info.captions.source 为 whisper。reviewed 为 false 时审批返回 409。审核员使用 POST /versions/{vid}/confirm-captions 确认已校对，或编辑并以人工字幕替换。审批后不可替换。
+
+## 实操带教
+
+`GET /practice` 返回当前用户可查看的任务、项目与历史。拥有 assign 的人员可查在职人员和可指派模板，拥有 assign 和 report 的人员可查看所有实操记录。仅有部门报表权限的人员可按原范围查看摘要。
+`POST /practice/projects` 创建模板，`POST /practice/assign` 指派任务。以实操任务 ID 调用 `POST /practice/{id}/submit`、`/mentor`、`/grade`。导师及考评员必须传本轮 submission ID。错误角色返回 403，状态已改变返回 409，参数错误返回 422。任务和报表行的 practice 为 null 或包含 id、status、score、veto 的对象。字段约束详见 openapi.json。

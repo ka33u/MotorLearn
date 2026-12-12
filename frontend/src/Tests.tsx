@@ -1,3 +1,5 @@
+import { practiceStatus, practiceUrl } from "./PracticeStatus";
+import { Link } from "react-router-dom";
 import { Excel } from "./Excel";
 import { useEffect, useRef, useState } from "react";
 import { Plus, Timer } from "lucide-react";
@@ -466,6 +468,18 @@ export function Tasks() {
           <small>
             {t.kind} · 截止 {date(t.due)}
           </small>
+          {t.practice && (
+            <div className="row between">
+              <span>{practiceStatus(t.practice)}</span>
+              <Link className="link" to={practiceUrl(t.practice)}>
+                {t.practice.status === "assigned"
+                  ? "提交实操记录"
+                  : t.practice.status === "rework"
+                    ? "查看反馈并返工"
+                    : "查看实操详情"}
+              </Link>
+            </div>
+          )}
           {t.courses.map((c: Row) => (
             <div key={c.id} className="row between">
               <span>课程　{c.title}</span>

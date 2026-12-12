@@ -1,5 +1,6 @@
 import { Home, Admin, Profile } from "./Home";
-import { ContactRound } from "lucide-react";
+import { Practice } from "./Practice";
+import { ContactRound, ClipboardCheck } from "lucide-react";
 import { Bank, Grading, Tasks } from "./Tests";
 import { Reports } from "./Reports";
 import {
@@ -195,6 +196,7 @@ const pages: Page[] = [
   ["/", "学习首页", BookOpen, Home],
   ["/learn", "课程中心", LibraryBig, Learn],
   ["/tasks", "培训任务", ListChecks, Tasks],
+  ["/practice", "实操带教", ClipboardCheck, Practice],
   ["/profile", "学习档案", ContactRound, Profile],
   ["/admin", "管理概览", LayoutDashboard, Admin, "*"],
   ["/courses", "课程管理", NotebookTabs, Courses, "teach|review"],
