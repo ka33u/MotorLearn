@@ -4,11 +4,10 @@ from io import BytesIO
 from fastapi import APIRouter, Response
 from openpyxl import Workbook
 from pydantic import Field
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 
 from .auth import DB, Actor, Form, Label, add, allow, audit, fields, get, require, subtree
 from .exams import attempts, expire
-from .learning import completion
 from .models import (
     Chapter,
     Department,
@@ -25,6 +24,7 @@ from .models import (
     Unit,
     User,
 )
+from .paths import completion, current_enrollments
 from .practice import practice_status
 
 router = APIRouter(prefix="/api")
@@ -106,7 +106,8 @@ def describe(s, en):
         history = attempts(s, en.id, pid)
         exams.append(
             {
-                **fields(paper, "title", "tries", "minutes", "passing"),
+                **fields(paper, "title", "minutes", "passing"),
+                "tries": paper.tries + t.audience.get("extra_tries", 0),
                 "history": history,
                 "passed": any(a["passed"] for a in history),
             }
@@ -130,6 +131,15 @@ def describe(s, en):
         "done": done,
         "seconds": round(seconds, 1),
         "overdue": not done and time.time() > t.due,
+        "can_reopen": bool(
+            t.audience.get("path_stage")
+            and exams
+            and not exams[0]["passed"]
+            and (time.time() > t.due or len(exams[0]["history"]) >= exams[0]["tries"])
+            and all(a["state"] == "graded" for a in exams[0]["history"])
+            and t.audience["path_position"] == get(s, User, en.user).position
+            and get(s, User, en.user).active
+        ),
     }
 
 
@@ -137,8 +147,7 @@ def describe(s, en):
 def mine(s: DB, u: Actor):
     expire(s, u.id)
     return [
-        describe(s, en)
-        for en in s.scalars(select(Enrollment).filter_by(user=u.id).order_by(Enrollment.id.desc()))
+        describe(s, en) for en in s.scalars(current_enrollments(u.id).order_by(Enrollment.id.desc()))
     ]
 
 
@@ -150,6 +159,11 @@ def remind(s: DB, u: Actor, tid: int):
     count = 0
     for en in s.scalars(select(Enrollment).filter_by(task=tid)):
         info = describe(s, en)
+        if (
+            task.audience.get("path_position")
+            and task.audience["path_position"] != get(s, User, en.user).position
+        ):
+            continue
         if not info["done"] and get(s, User, en.user).active:
             add(
                 s,
@@ -169,28 +183,28 @@ def remind(s: DB, u: Actor, tid: int):
 def reports(s, u, dept, position, person, start, end):
     allow(u, "report", "dept", "assign")
     expire(s)
+    # Position paths record the position at assignment. Ordinary tasks have no such snapshot.
+    task_position = func.coalesce(Task.audience["path_position"].as_integer(), User.position)
     q = (
-        select(Enrollment, User)
+        select(Enrollment, User, Position.name)
         .join(User, User.id == Enrollment.user)
+        .join(Task, Task.id == Enrollment.task)
+        .outerjoin(Position, Position.id == task_position)
         .where(Enrollment.created >= start, Enrollment.created < end)
     )
     if "report" not in u.perms and "assign" in u.perms:
-        q = (
-            q.join(Task, Task.id == Enrollment.task)
-            .join(Plan, Plan.id == Task.plan)
-            .where(Plan.owner == u.id)
-        )
+        q = q.join(Plan, Plan.id == Task.plan).where(Plan.owner == u.id)
     elif "report" not in u.perms:
         scope = subtree(s, [u.dept]) if u.dept else set()
         q = q.where(Enrollment.dept.in_(scope), User.dept.in_(scope))
     if dept:
         q = q.where(Enrollment.dept.in_(subtree(s, [dept])))
     if position:
-        q = q.where(User.position == position)
+        q = q.where(task_position == position)
     if person:
         q = q.where(User.id == person)
     rows = []
-    for en, employee in s.execute(q.order_by(Enrollment.id.desc())):
+    for en, employee, position_name in s.execute(q.order_by(Enrollment.id.desc())):
         info = describe(s, en)
         rows.append(
             {
@@ -198,7 +212,7 @@ def reports(s, u, dept, position, person, start, end):
                 "name": employee.name,
                 "login": employee.login,
                 "dept": get(s, Department, en.dept).name if en.dept else "—",
-                "position": get(s, Position, employee.position).name if employee.position else "—",
+                "position": position_name or "—",
             }
         )
     return rows
@@ -226,7 +240,7 @@ def report(
                 "工号",
                 "姓名",
                 "指派部门",
-                "当前岗位",
+                "任务归属岗位",
                 "截止 UTC",
                 "状态",
                 "关联课程累计有效秒",

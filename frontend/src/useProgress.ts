@@ -3,11 +3,11 @@ import { api, notify, qc, type Row } from "./ui";
 import type { Cursor } from "./Viewer";
 
 type Mode = "start" | "pause" | "tick" | "finish";
-export function useProgress(unit: Row) {
+export function useProgress(unit: Row, start?: number) {
   const media = ["video", "audio"].includes(unit.kind);
   const path = "units/" + unit.id + "/heartbeat";
   const cursor = useRef<Cursor>({
-    position: unit.progress.position || 0,
+    position: start ?? unit.progress.position ?? 0,
     ready: false,
     playing: false,
   });
@@ -68,7 +68,11 @@ export function useProgress(unit: Row) {
             if (out.done) notify("单元已完成");
             else notify("尚未达标，请查看剩余学习要求", true);
           }
-          await qc.invalidateQueries({ queryKey: ["learning"] });
+          await Promise.all(
+            ["learning", "tasks", "paths"].map((key) =>
+              qc.invalidateQueries({ queryKey: [key] }),
+            ),
+          );
         }
       } catch {
         if (!media && mode !== "pause") failedPages.current.add(position);

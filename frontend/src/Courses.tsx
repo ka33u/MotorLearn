@@ -1,9 +1,10 @@
 import { Catalog, resume } from "./Catalog";
 import { useEffect, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useLocation, useSearchParams } from "react-router-dom";
 import {
   Plus,
   BookOpen,
+  Bookmark,
   CheckCircle2,
   ArrowUp,
   ArrowDown,
@@ -435,8 +436,19 @@ function Player({
   notes: Row[];
   choose: (id: number) => void;
 }) {
+  const [params] = useSearchParams();
+  const at = Number(params.get("at"));
+  const duration = u.info.duration;
+  const start =
+    params.has("at") &&
+    Number.isFinite(at) &&
+    (duration
+      ? at >= 0 && at < duration
+      : Number.isInteger(at) && at >= 1 && at <= u.info.pages)
+      ? at
+      : undefined;
   const { cursor, state, submitting, unsaved, available, beat, media } =
-    useProgress(u);
+    useProgress(u, start);
   const [text, change] = useState("");
   const path = "units/" + u.id + "/";
   const index = c.units.findIndex((v: Row) => v.id === u.id);
@@ -453,7 +465,8 @@ function Player({
         <h2>{u.title}</h2>
         <Viewer
           id={u.version}
-          start={u.progress.position || 0}
+          start={start ?? u.progress.position ?? 0}
+          find={params.has("at") ? params.get("q")?.trim() : undefined}
           cursor={cursor}
         />
         {unsaved && (
@@ -573,23 +586,75 @@ function Player({
           value={text}
           onChange={(e) => change(e.target.value)}
         />
-        <button
-          disabled={!text.trim()}
-          onClick={async () => {
-            if (await run(() => api(path + "notes", { body: text })))
-              change("");
-          }}
-        >
-          保存笔记
-        </button>
+        <div className="row">
+          <button
+            disabled={!text.trim()}
+            onClick={async () => {
+              if (await run(() => api(path + "notes", { body: text })))
+                change("");
+            }}
+          >
+            保存笔记
+          </button>
+          {(media || ["pdf", "office"].includes(u.kind)) && (
+            <button
+              disabled={!available}
+              onClick={async () => {
+                const at = cursor.current.position;
+                if (!cursor.current.ready)
+                  return notify("请等待课件加载完成", true);
+                if (
+                  await run(
+                    () => api(path + "bookmarks", { at, body: text }),
+                    "已存入我的笔记",
+                  )
+                )
+                  change("");
+              }}
+            >
+              <Bookmark />
+              {media ? "标记当前时间" : "标记当前页"}
+            </button>
+          )}
+        </div>
         {notes
           .filter((n) => n.unit === u.id)
           .map((n) => (
-            <p key={n.id}>
-              {n.body}
-              <br />
-              <small>{date(n.created)}</small>
-            </p>
+            <div className="unit-note" key={n.id}>
+              {n.at != null && (
+                <button
+                  onClick={() => {
+                    if (!cursor.current.seek)
+                      return notify("请等课件加载完成", true);
+                    cursor.current.seek(n.at);
+                    document
+                      .querySelector(".study")
+                      ?.scrollIntoView({ block: "start" });
+                  }}
+                >
+                  <Bookmark />
+                  {media ? "回到 " + n.at + " 秒" : "回到第 " + n.at + " 页"}
+                </button>
+              )}
+              <p>
+                {n.at == null ? n.body : n.body.split("\n").slice(1).join("\n")}
+              </p>
+              <div className="row between">
+                <small>{date(n.created)}</small>
+                <button
+                  aria-label="删除这条笔记"
+                  onClick={() =>
+                    confirm("删除这条笔记及其书签？") &&
+                    run(
+                      () => api("notes/" + n.id, undefined, "DELETE"),
+                      "已删除笔记",
+                    )
+                  }
+                >
+                  <Trash2 />
+                </button>
+              </div>
+            </div>
           ))}
       </section>
     </div>
@@ -597,7 +662,12 @@ function Player({
 }
 export function Learn() {
   const [params] = useSearchParams();
-  return <LearningRoute key={params.get("course") || "catalog"} />;
+  const route = useLocation();
+  return (
+    <LearningRoute
+      key={params.get("course") || route.state?.search || "catalog"}
+    />
+  );
 }
 function LearningRoute() {
   const q = useData("learning"),
@@ -619,19 +689,21 @@ function LearningRoute() {
   const listParams = new URLSearchParams(params);
   listParams.delete("course");
   listParams.delete("unit");
+  listParams.delete("at");
   return (
     <>
       <Title title={c.title} desc={c.teacher + " · V" + c.seq}>
         <button onClick={() => set(listParams)}>返回课程中心</button>
       </Title>
       <Player
-        key={unit.id}
+        key={unit.id + "-" + params.get("at")}
         course={c}
         unit={unit}
         notes={q.data.notes}
         choose={(id) => {
           const next = new URLSearchParams(params);
           next.set("unit", String(id));
+          next.delete("at");
           set(next);
           window.scrollTo(0, 0);
         }}

@@ -1,3 +1,4 @@
+import { JourneyLink } from "./Paths";
 import { practiceStatus, practiceUrl } from "./PracticeStatus";
 import {
   ArrowRight,
@@ -57,6 +58,10 @@ export function Home() {
       </>
     );
   const waiting = all.filter((t) => !t.done).sort((a, b) => a.due - b.due);
+  const due = waiting.filter((t) => t.due * 1000 < Date.now() + 86400000);
+  const week: Row[] = learning.data.week || [];
+  const high = Math.max(...week.map((day) => day.seconds), 1);
+  const total = week.reduce((sum, day) => sum + day.seconds, 0);
   const plans = planCourses(courses, all);
   const current = plans.find((p) => !p.finished);
   const finished = plans.filter((p) => p.finished);
@@ -128,6 +133,53 @@ export function Home() {
         </div>
         <Motor />
       </div>
+      <JourneyLink />
+      {(all.length > 0 || total > 0) && (
+        <section className="week-study">
+          <div>
+            <small>近 7 天有效学习</small>
+            <h2>{span(total)}</h2>
+            <small>
+              已学习 {week.filter((d) => d.seconds > 0).length} 天 · 北京时间
+            </small>
+          </div>
+          <div className="week-bars" aria-label="近七天学习时长">
+            {week.map((d, i) => (
+              <div
+                key={d.day}
+                title={d.day + " · " + span(d.seconds)}
+                aria-label={d.day + " 有效学习 " + span(d.seconds)}
+              >
+                <div>
+                  <i
+                    style={{
+                      height: d.seconds
+                        ? Math.max(7, (d.seconds * 100) / high) + "%"
+                        : "0",
+                    }}
+                  />
+                </div>
+                <small>{i === 6 ? "今天" : d.day}</small>
+              </div>
+            ))}
+          </div>
+          <Link to="/tasks">
+            <div>
+              <b>
+                {due.length
+                  ? due.length + " 项临近截止或已逾期"
+                  : "查看培训任务"}
+              </b>
+              <small>
+                {due.length
+                  ? due[0].title
+                  : "尚有 " + waiting.length + " 项待完成"}
+              </small>
+            </div>
+            <ChevronRight />
+          </Link>
+        </section>
+      )}
       <Stats
         items={[
           ["累计有效学习", span(learning.data.seconds), Clock3],
@@ -262,6 +314,7 @@ export function Profile() {
           ["考试记录", exams.length, FileCheck2],
         ]}
       />
+      <JourneyLink />
       <h2>课程记录</h2>
       <Table
         rows={courses}

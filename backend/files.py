@@ -19,15 +19,14 @@ from .models import (
     Chapter,
     Course,
     Edition,
-    Enrollment,
     FileVersion,
     Folder,
     Job,
     Review,
-    TaskCourse,
     Unit,
     Upload,
 )
+from .paths import assigned
 
 router = APIRouter(prefix="/api")
 types = {
@@ -70,13 +69,7 @@ def can_read(s, u, v):
         q.join(Course, Course.id == Edition.course).where(Course.owner == u.id)
     ):
         return True
-    return bool(
-        s.scalar(
-            q.join(TaskCourse, TaskCourse.edition == Edition.id)
-            .join(Enrollment, Enrollment.task == TaskCourse.task)
-            .where(Enrollment.user == u.id, Edition.status == "published")
-        )
-    )
+    return bool(s.scalar(q.where(Edition.id.in_(assigned(u.id).with_only_columns(Edition.id)))))
 
 
 class Start(Form):
@@ -228,6 +221,14 @@ def assets(s: DB, u: Actor, q: str = ""):
         stmt = stmt.where(Asset.owner == u.id)
     if q:
         stmt = stmt.where((Asset.name + Asset.tags + FileVersion.content).icontains(q, autoescape=True))
+    # The worker dequeues by id. Expose only an aggregate count, never other authors' files.
+    ahead = {
+        jid: rank
+        for rank, jid in enumerate(
+            s.scalars(select(Job.id).where(Job.status == "queued").order_by(Job.id))
+        )
+    }
+    now = time.time()
     data = []
     for a, v, j in s.execute(stmt):
         data.append(
@@ -240,6 +241,10 @@ def assets(s: DB, u: Actor, q: str = ""):
                 "downloadable": a.downloadable,
                 "state": j.status,
                 "progress": j.progress,
+                "ahead": ahead.get(j.id) if j.status == "queued" else None,
+                "waiting": max(0, int(now - j.updated)) if j.status == "queued" else None,
+                "attempts": j.attempts,
+                "updated": j.updated,
                 "error": j.error,
                 "references": list(
                     s.scalars(
@@ -281,7 +286,7 @@ def process(s: DB, u: Actor, vid: int, action: str):
     elif action == "retry":
         allow(u, "teach", "review")
         require(can_read(s, u, v) and job.status == "failed", "只能重试失败任务", 409)
-        job.status, job.error, job.progress = "queued", "", 0
+        job.status, job.error, job.progress, job.updated = "queued", "", 0, time.time()
     else:
         allow(u, "review")
         require(action == "approve" and job.status == "ready", "尚未完成转换", 409)

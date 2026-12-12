@@ -435,6 +435,12 @@ export function Exam({ initial, close }: { initial: Row; close: () => void }) {
 export function Tasks() {
   const q = useData("tasks"),
     [exam, start] = useState<Row>();
+  useEffect(() => {
+    if (q.data && /^#task-\d+$/.test(location.hash))
+      document
+        .getElementById(location.hash.slice(1))
+        ?.scrollIntoView({ block: "center" });
+  }, [q.data]);
   if (!q.data) return <Status q={q} />;
   if (exam)
     return (
@@ -458,7 +464,7 @@ export function Tasks() {
         </section>
       )}
       {q.data.map((t: Row) => (
-        <section key={t.id}>
+        <section key={t.id} id={"task-" + t.id}>
           <div className="row between">
             <h2>{t.title}</h2>
             <span className={t.overdue ? "danger" : "tag"}>

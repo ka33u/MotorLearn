@@ -18,9 +18,11 @@ export const useMe = () => useContext(UserContext);
 export const date = (n: number) =>
   new Date(n * 1000).toLocaleString("zh-CN", { hour12: false });
 export const span = (n: number) =>
-  n < 60
-    ? Math.floor(n) + " 秒"
-    : Math.floor(n / 60) + " 分 " + Math.floor(n % 60) + " 秒";
+  n > 0 && n < 1
+    ? "不足 1 秒"
+    : n < 60
+      ? Math.floor(n) + " 秒"
+      : Math.floor(n / 60) + " 分 " + Math.floor(n % 60) + " 秒";
 export function notify(message: string, error = false) {
   window.dispatchEvent(
     new CustomEvent("toast", { detail: { message, error } }),

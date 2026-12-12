@@ -1,0 +1,236 @@
+.journey-summary,
+.journey-config,
+.journey-item,
+.journey-meta small,
+.journey-item > span,
+.journey-item > small {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.journey-summary,
+.journey-jump {
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: var(--card);
+  text-align: left;
+  white-space: normal;
+  justify-content: flex-start;
+  min-width: 0;
+}
+.journey-summary {
+  padding: 24px;
+  gap: 20px;
+}
+.journey-jump:hover {
+  border-color: var(--blue);
+}
+.journey-summary.compact {
+  width: 100%;
+  border: 0;
+  gap: 16px;
+  padding: 16px 22px;
+}
+.journey-ring,
+.journey-ring b,
+.journey-node {
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  flex: none;
+}
+.journey-ring {
+  width: 76px;
+  height: 76px;
+}
+.journey-ring b {
+  background: var(--card);
+  height: calc(100% - 12px);
+  width: calc(100% - 12px);
+  font-size: 18px;
+}
+.compact .journey-ring {
+  height: 50px;
+  width: 50px;
+}
+.compact .journey-ring b {
+  font-size: 13px;
+  height: calc(100% - 8px);
+  width: calc(100% - 8px);
+}
+.journey-focus {
+  display: grid;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.journey-focus strong {
+  font-size: 18px;
+}
+.compact .journey-focus strong {
+  font-size: 16px;
+}
+.journey-focus p,
+.journey-goal,
+.journey-meta {
+  color: var(--muted);
+  line-height: 1.75;
+}
+.journey {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+}
+.journey li {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  gap: 18px;
+  position: relative;
+  padding-bottom: 18px;
+}
+.journey li:not(:last-child):before {
+  content: "";
+  position: absolute;
+  width: 2px;
+  left: 21px;
+  top: 24px;
+  bottom: -32px;
+  background: var(--line);
+}
+.journey li.finished:before {
+  background: var(--green);
+}
+.journey-node {
+  height: 44px;
+  background: var(--blue);
+  color: white;
+  position: relative;
+  margin-top: 16px;
+  box-shadow: 0 0 0 5px var(--bg);
+}
+.finished .journey-node {
+  background: var(--green);
+}
+.locked .journey-node {
+  background: var(--line);
+  color: var(--muted);
+}
+.journey .locked .tag {
+  color: var(--muted);
+  background: var(--bg);
+}
+.journey .finished .tag,
+.journey .finished svg:not(.journey-node svg) {
+  color: var(--green);
+}
+.journey-config {
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 20px;
+}
+.journey-config label {
+  flex: 1;
+  min-width: min(225px, 100%);
+  max-width: 440px;
+}
+.journey-config button {
+  margin-left: auto;
+}
+.journey-meta small,
+.journey-item small {
+  gap: 5px;
+}
+.journey-meta svg,
+.journey-item svg {
+  height: 16px;
+  width: 16px;
+  flex: none;
+}
+.journey-meta {
+  gap: 18px;
+}
+.journey-item {
+  justify-content: space-between;
+  min-width: 0;
+  flex-wrap: wrap;
+  white-space: normal;
+  text-align: left;
+  padding: 13px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--card);
+}
+.journey-item > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  flex: 1;
+  font-weight: 500;
+}
+.journey-item > span > b {
+  font-size: 12px;
+  color: var(--muted);
+}
+.journey-item > small {
+  flex: none;
+}
+a.journey-item:hover {
+  background: var(--soft);
+  border-color: var(--blue);
+}
+a.journey-item > small {
+  color: var(--blue);
+}
+.journey-lessons {
+  display: grid;
+  gap: 7px;
+}
+@media (max-width: 640px) {
+  .journey li {
+    grid-template-columns: 30px minmax(0, 1fr);
+    gap: 9px;
+  }
+  .journey-node {
+    height: 30px;
+  }
+  .journey-node svg {
+    width: 16px;
+  }
+  .journey li:not(:last-child):before {
+    left: 14px;
+  }
+  .journey-summary,
+  .journey-summary.compact {
+    padding: 14px;
+    gap: 12px;
+  }
+  .journey-ring {
+    width: 60px;
+    height: 60px;
+  }
+  .journey-item {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px;
+  }
+  .journey-item > span {
+    gap: 5px;
+    max-width: 100%;
+  }
+  .journey-meta {
+    gap: 4px;
+  }
+  .journey-item > small {
+    align-self: flex-end;
+  }
+  .journey-config {
+    align-items: stretch;
+    gap: 12px;
+    flex-direction: column;
+  }
+  .journey-config button {
+    margin-left: 0;
+  }
+}

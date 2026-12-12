@@ -237,6 +237,21 @@ export function Reports() {
               操作: (r) => (
                 <div className="row">
                   <button onClick={() => view(r)}>明细</button>
+                  {assign && r.can_reopen && (
+                    <button
+                      onClick={() =>
+                        confirm(
+                          `为 ${r.name} 重新开放本阶段考试？若次数已用完，追加 1 次。若剩余不足 7 天，延至 7 天后。保留原成绩。`,
+                        ) &&
+                        run(
+                          () => api("paths/" + r.id + "/reopen", {}),
+                          "已重新开放考试并通知员工",
+                        )
+                      }
+                    >
+                      开放补考
+                    </button>
+                  )}
                   {assign && !r.done && (
                     <button
                       onClick={() =>

@@ -29,6 +29,7 @@ from .models import (
     Setting,
     User,
 )
+from .paths import advance
 
 router = APIRouter(prefix="/api")
 
@@ -128,7 +129,7 @@ def employee(s: DB, u: Actor, body: Employee, uid: int | None = None):
     allow(u, "org")
     require(uid != u.id, "不能在此修改本人", 409)
     get(s, Department, body.dept)
-    get(s, Position, body.position)
+    get(s, Position, body.position, True)
     data = body.model_dump(exclude={"roles", "password"})
     if body.password or not uid:
         require(len(body.password) >= 10, "密码须至少 10 位", 422)
@@ -144,6 +145,7 @@ def employee(s: DB, u: Actor, body: Employee, uid: int | None = None):
     for rid in set(body.roles):
         get(s, Role, rid)
         add(s, Membership, user=row.id, role=rid)
+    advance(s, row)
     audit(s, u, "变更员工" if uid else "新增员工", row.id)
     return {"id": row.id}
 

@@ -7,7 +7,6 @@ from pydantic import Field
 from sqlalchemy import select
 
 from .auth import DB, Actor, Form, Label, add, allow, audit, fields, get, require
-from .learning import completion
 from .models import (
     Answer,
     Attempt,
@@ -22,6 +21,7 @@ from .models import (
     TaskExam,
     User,
 )
+from .paths import advance, completion, personal
 
 router = APIRouter(prefix="/api")
 rng = random.SystemRandom()
@@ -137,6 +137,10 @@ def finalize(s, a):
         )
     a.submitted = a.submitted or min(time.time(), a.deadline)
     s.flush()
+    if a.state == "graded" and a.score >= a.snapshot["passing"]:
+        en = get(s, Enrollment, a.enrollment)
+        if get(s, Task, en.task).audience.get("path_stage"):
+            advance(s, get(s, User, en.user, True))
 
 
 def submit(s, a):
@@ -202,7 +206,7 @@ def learned(s, en):
 @router.post("/start/{enrollment}/{pid}")
 def start(s: DB, u: Actor, enrollment: int, pid: int):
     en = get(s, Enrollment, enrollment, True)
-    require(en.user == u.id)
+    personal(s, u.id, en.id)
     require(s.scalar(select(TaskExam.id).filter_by(task=en.task, paper=pid)))
     p = get(s, Paper, pid)
     expire(s, u.id)
@@ -210,12 +214,14 @@ def start(s: DB, u: Actor, enrollment: int, pid: int):
     if prev and prev[-1]["state"] == "active":
         return detail(s, get(s, Attempt, prev[-1]["id"]))
     require(learned(s, en), "请先完成培训课程", 409)
+    task = get(s, Task, en.task)
     require(
-        len(prev) < p.tries and not any(r["passed"] or r["state"] == "grading" for r in prev),
+        len(prev) < p.tries + task.audience.get("extra_tries", 0)
+        and not any(r["passed"] or r["state"] == "grading" for r in prev),
         "已通过、待阅卷或次数已用完",
         409,
     )
-    due = get(s, Task, en.task).due
+    due = task.due
     require(due > time.time(), "培训已截止", 409)
     questions = [
         content(q)
@@ -258,7 +264,7 @@ class Save(Form):
 @router.get("/attempts/{aid}")
 def reopen(s: DB, u: Actor, aid: int):
     a = get(s, Attempt, aid, True)
-    require(get(s, Enrollment, a.enrollment).user == u.id)
+    personal(s, u.id, a.enrollment)
     if time.time() >= a.deadline:
         submit(s, a)
     return detail(s, a)
@@ -267,7 +273,7 @@ def reopen(s: DB, u: Actor, aid: int):
 @router.post("/attempts/{aid}/{action}")
 def write(s: DB, u: Actor, aid: int, action: Literal["save", "submit"], b: Save):
     a = get(s, Attempt, aid, True)
-    require(get(s, Enrollment, a.enrollment).user == u.id)
+    personal(s, u.id, a.enrollment)
     if a.state == "active":
         if time.time() < a.deadline:
             rows = answers(s, a)

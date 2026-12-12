@@ -1,3 +1,5 @@
+import { MyPath, PathAdmin } from "./Paths";
+import { Route as MapRoute } from "lucide-react";
 import { Home, Admin, Profile } from "./Home";
 import { Practice } from "./Practice";
 import { ContactRound, ClipboardCheck } from "lucide-react";
@@ -197,11 +199,13 @@ const pages: Page[] = [
   ["/learn", "课程中心", LibraryBig, Learn],
   ["/tasks", "培训任务", ListChecks, Tasks],
   ["/practice", "实操带教", ClipboardCheck, Practice],
+  ["/path", "岗位地图", MapRoute, MyPath],
   ["/profile", "学习档案", ContactRound, Profile],
   ["/admin", "管理概览", LayoutDashboard, Admin, "*"],
   ["/courses", "课程管理", NotebookTabs, Courses, "teach|review"],
   ["/bank", "题库与试卷", FileQuestion, Bank, "teach"],
   ["/reports", "培训管理", ChartNoAxesCombined, Reports, "report|dept|assign"],
+  ["/paths", "岗位地图", MapRoute, PathAdmin, "assign"],
   ["/grading", "人工阅卷", FilePenLine, Grading, "grade"],
   ["/resources", "课件资源库", FolderOpen, Resources, "teach|review"],
   ["/org", "组织与人员", Users, Org, "org"],
@@ -229,6 +233,12 @@ function Shell() {
     PageView = current[3],
     admin = !!current[4];
   const close = () => show("");
+  const lookup = () => {
+    const q = term.trim();
+    if (!q) return;
+    nav("/learn?q=" + encodeURIComponent(q), { state: { search: q } });
+    close();
+  };
   return (
     <div
       className={
@@ -319,6 +329,33 @@ function Shell() {
         <main key={loc.pathname}>
           <PageView />
         </main>
+        {!admin &&
+          !(
+            current[0] === "/learn" &&
+            new URLSearchParams(loc.search).has("course")
+          ) && (
+            <nav className="mobile-dock" aria-label="学习快捷导航">
+              {allowed
+                .filter((p) => !p[4])
+                .map(([path, name, Icon], i) => (
+                  <Link
+                    key={path}
+                    aria-current={current[0] === path ? "page" : undefined}
+                    to={path}
+                    onClick={() => {
+                      menu(false);
+                      window.scrollTo(0, 0);
+                    }}
+                  >
+                    <Icon />
+                    <span>
+                      {["首页", "课程", "任务", "实操", "岗位", "我的"][i] ||
+                        name}
+                    </span>
+                  </Link>
+                ))}
+            </nav>
+          )}
       </div>
       {pop && (
         <Dialog title={pop} close={close}>
@@ -361,10 +398,20 @@ function Shell() {
             <div className="stack">
               <input
                 autoFocus
-                placeholder="搜索功能名称"
+                placeholder="搜索功能、课程、课件正文和字幕"
+                maxLength={100}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.nativeEvent.isComposing) lookup();
+                }}
                 value={term}
                 onChange={(e) => search(e.target.value)}
               />
+              {term.trim() && (
+                <button className="primary" onClick={lookup}>
+                  <Search />
+                  在课程和课件中搜索
+                </button>
+              )}
               {allowed
                 .filter((p) => p[1].includes(term))
                 .map((p) => (
@@ -410,7 +457,7 @@ function Shell() {
   );
 }
 function App() {
-  const q = useData("me");
+  const q = useData("me", 60000);
   if (q.error && q.error.message === "请登录或重新登录") return <Login />;
   if (!q.data) return <Status q={q} />;
   return (

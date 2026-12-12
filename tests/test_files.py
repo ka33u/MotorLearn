@@ -90,3 +90,25 @@ def test_digest(admin):
     assert admin.put(url + "?offset=1", content=b"hello").status_code == 409
     assert admin.put(url + "?offset=0", content=b"hello").status_code == 200
     assert admin.post(url + "/finish").status_code == 422
+
+
+def test_queue_order_and_outcome_messages(admin):
+    a = upload(admin, "first.txt", b"workshop")
+    b = upload(admin, "broken.pdf", b"not a pdf")
+
+    def files():
+        return {f["id"]: f for f in admin.get("/api/assets").json()["files"]}
+
+    queued = files()
+    assert queued[a]["ahead"] == 0 and queued[b]["ahead"] == 1 and queued[b]["waiting"] >= 0
+    assert once()
+    assert files()[b]["ahead"] == 0
+    assert once()
+    result = files()
+    assert result[a]["state"] == "ready" and result[b]["state"] == "failed"
+    assert result[a]["ahead"] is None and result[b]["attempts"] == 1
+    messages = admin.get("/api/me").json()["messages"]
+    for status in ("转换完成", "转换失败"):
+        assert sum(status in m["body"] for m in messages) == 1
+    post(admin, f"versions/{b}/retry")
+    assert files()[b]["ahead"] == 0

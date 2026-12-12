@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
 import {
   CheckCircle2,
   ChevronRight,
@@ -168,16 +168,46 @@ export function CourseCard({
   plan,
   matches,
   filters,
+  hits = [],
 }: {
   plan: Plan;
   matches?: Row[];
   filters?: URLSearchParams;
+  hits?: Row[];
 }) {
   const { course: c, due, unit, finished, action } = plan;
   const required = c.units.filter((u: Row) => u.required);
   const done = required.filter((u: Row) => u.progress.done).length;
   return (
     <article className="course-card">
+      <Link
+        className="course-cover"
+        tabIndex={-1}
+        aria-hidden="true"
+        to={studyUrl(c, undefined, filters)}
+      >
+        {c.units.some((u: Row) =>
+          ["office", "pdf", "video"].includes(u.kind),
+        ) ? (
+          <img
+            src={"/api/learning/" + c.id + "/cover"}
+            alt=""
+            loading="lazy"
+            onError={(e) => {
+              e.currentTarget.hidden = true;
+            }}
+          />
+        ) : (
+          <div className="cover-fallback">
+            {unit.kind === "audio" ? <Headphones /> : <FileText />}
+          </div>
+        )}
+        <span>
+          {c.category_name ||
+            formats[unit.kind as keyof typeof formats]?.[0] ||
+            "课程"}
+        </span>
+      </Link>
       <div className="row between">
         <span className={"tag" + (c.rules.compulsory ? "" : " elective")}>
           {c.rules.compulsory ? "必修" : "选修"} · {c.rules.difficulty}
@@ -224,6 +254,32 @@ export function CourseCard({
           ))}
         </div>
       )}
+      {!!hits.length && (
+        <div className="passages">
+          {hits.map((hit, i) => {
+            const u = c.units.find((u: Row) => u.id === hit.unit);
+            const query = new URLSearchParams(filters);
+            if (hit.at != null) query.set("at", String(hit.at));
+            return (
+              <Link key={i} to={studyUrl(c, u, query)}>
+                <small>
+                  {u.title} · {hit.source}
+                  {hit.at != null
+                    ? hit.source === "字幕"
+                      ? " · " + clock(hit.at)
+                      : " · 第 " + hit.at + " 页"
+                    : ""}
+                </small>
+                <span>
+                  {hit.before}
+                  <mark>{hit.match}</mark>
+                  {hit.after}
+                </span>
+              </Link>
+            );
+          })}
+        </div>
+      )}
       <div className="course-progress">
         <div className="row between">
           <small>
@@ -252,20 +308,35 @@ const normalize = (text: string) => text.normalize("NFKC").trim().toLowerCase();
 export function Catalog({ courses }: { courses: Row[] }) {
   const tasks = useData("tasks");
   const [initial, setLocation] = useSearchParams();
+  const route = useLocation();
   // BrowserRouter schedules navigation in a transition. Update controlled
   // inputs synchronously so rapid typing and IME composition keep every key.
   const [params, setFilters] = useState(initial);
   function replace(next: URLSearchParams) {
     setFilters(next);
-    setLocation(next, { replace: true });
+    setLocation(next, { replace: true, state: route.state });
   }
   const query = params.get("q") || "";
   const term = normalize(query);
+  const [settled, settle] = useState(term);
+  useEffect(() => {
+    const id = setTimeout(() => settle(term), 260);
+    return () => clearTimeout(id);
+  }, [term]);
+  const full = useData(
+    term && term === settled && term.length <= 100
+      ? "learning/search?q=" + encodeURIComponent(term)
+      : "",
+  );
+  const category = params.get("category");
+  const categories = Array.from(
+    new Set<string>(courses.map((c) => c.category_name).filter(Boolean)),
+  );
   const fav = params.has("fav");
   const must = params.has("must");
   const stage = params.get("stage");
   const format = params.get("format");
-  const filtered = Boolean(term || fav || must || stage || format);
+  const filtered = Boolean(term || fav || must || stage || format || category);
   function change(key: string, value: string) {
     const next = new URLSearchParams(params);
     if (value) next.set(key, value);
@@ -275,14 +346,19 @@ export function Catalog({ courses }: { courses: Row[] }) {
   const rows = planCourses(courses, tasks.data || []).flatMap((plan) => {
     const c = plan.course;
     if (
+      (category && c.category_name !== category) ||
       (fav && !c.favorite) ||
       (must && !c.rules.compulsory) ||
       (stage && stage !== plan.stage)
     )
       return [];
-    const courseHit = [c.title, c.teacher, c.rules.tags].some((t) =>
-      normalize(t).includes(term),
-    );
+    const courseHit = [
+      c.title,
+      c.teacher,
+      c.category_name || "",
+      c.rules.tags,
+      c.intro || "",
+    ].some((t) => normalize(t).includes(term));
     const matches: Row[] = c.units.filter(
       (u: Row) =>
         (!format || u.kind === format) &&
@@ -290,8 +366,15 @@ export function Catalog({ courses }: { courses: Row[] }) {
           (term &&
             [u.title, u.section].some((t) => normalize(t).includes(term)))),
     );
-    if (!matches.length && (!courseHit || format)) return [];
-    return [{ plan, matches }];
+    const hits: Row[] = (full.data?.hits || []).filter(
+      (r: Row) =>
+        r.course === c.id &&
+        c.units.some(
+          (u: Row) => u.id === r.unit && (!format || u.kind === format),
+        ),
+    );
+    if (!hits.length && !matches.length && (!courseHit || format)) return [];
+    return [{ plan, matches, hits }];
   });
   return (
     <>
@@ -303,7 +386,8 @@ export function Catalog({ courses }: { courses: Row[] }) {
             <input
               type="search"
               aria-label="搜索课程、单元、讲师或标签"
-              placeholder="搜索课程、单元、讲师或标签"
+              maxLength={100}
+              placeholder="搜索课程、讲师、课件正文或字幕"
               value={query}
               onChange={(e) => change("q", e.target.value)}
             />
@@ -329,6 +413,19 @@ export function Catalog({ courses }: { courses: Row[] }) {
             我的收藏
           </button>
         </div>
+        {!!categories.length && (
+          <div className="row course-categories" aria-label="课程分类">
+            {["", ...categories].map((item) => (
+              <button
+                key={item}
+                aria-pressed={item === (category || "")}
+                onClick={() => change("category", item)}
+              >
+                {item || "全部分类"}
+              </button>
+            ))}
+          </div>
+        )}
         <div className="row between">
           <div className="row course-stages">
             {stages.map((name, i) => {
@@ -367,18 +464,28 @@ export function Catalog({ courses }: { courses: Row[] }) {
           </div>
         </div>
       </div>
+      {term && (term !== settled || full.isFetching) && (
+        <small role="status">正在检索课件正文和字幕…</small>
+      )}
+      {term && full.isError && (
+        <small role="alert">课件内容暂时无法检索，仍可搜索课程名称。</small>
+      )}
+      {term && full.data?.more && (
+        <small>已展示前 60 条课件匹配，请输入更完整的关键词。</small>
+      )}
       {rows.length ? (
         <div className="grid">
-          {rows.map(({ plan, matches }) => (
+          {rows.map(({ plan, matches, hits }) => (
             <CourseCard
               key={plan.course.id}
               plan={plan}
               matches={matches}
+              hits={hits}
               filters={params}
             />
           ))}
         </div>
-      ) : (
+      ) : term && (term !== settled || full.isFetching) ? null : (
         <section>
           <Empty
             text={

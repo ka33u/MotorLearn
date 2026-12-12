@@ -12,6 +12,7 @@ import {
   qc,
   run,
   Select,
+  span,
   Status,
   Table,
   Title,
@@ -177,6 +178,21 @@ export function Resources() {
                     {r.approved ? "已审核" : labels[r.state]}
                     {r.state === "running" ? " " + r.progress + "%" : ""}
                   </span>
+                )}
+                {r.state === "queued" && (
+                  <small>
+                    已等待 {span(r.waiting)} ·{" "}
+                    {r.ahead === 0
+                      ? "等待空闲处理器"
+                      : r.ahead == null
+                        ? "更新中"
+                        : `前方 ${r.ahead} 件`}
+                  </small>
+                )}
+                {r.state === "running" && (
+                  <small>
+                    第 {r.attempts} 次处理 · 最近更新 {date(r.updated)}
+                  </small>
                 )}
                 {r.error && <small className="danger">{r.error}</small>}
                 {r.info.captions && (

@@ -1,9 +1,12 @@
+import re
 import time
+from datetime import datetime, timedelta, timezone
 from typing import Literal
 
 from fastapi import APIRouter
 from pydantic import Field
 from sqlalchemy import func, select
+from sqlalchemy.orm import load_only
 
 from .auth import DB, Actor, Form, Label, add, allow, audit, fields, get, require
 from .models import (
@@ -12,19 +15,20 @@ from .models import (
     Chapter,
     Course,
     Edition,
-    Enrollment,
     Event,
     Feedback,
     FileVersion,
     Job,
     Message,
     Note,
+    PathStage,
+    Position,
     Progress,
     Review,
-    TaskCourse,
     Unit,
     User,
 )
+from .paths import advance, assigned, units
 
 router = APIRouter(prefix="/api")
 
@@ -132,6 +136,11 @@ def transition(
         "archive": ("offline", "archived"),
     }[action]
     require(e.status == source, "版本状态已变化", 409)
+    if action == "retire":
+        for stage in s.scalars(select(PathStage)):
+            if eid in stage.requirements["courses"]:
+                name = get(s, Position, stage.position).name
+                require(False, f"该版本用于{name} L{stage.level} 岗位学习，暂不能下架", 409)
     e.status = target
     add(s, Review, actor=u.id, entity="course", ref=eid, decision=action)
     audit(s, u, "课程 " + action, eid)
@@ -143,25 +152,6 @@ def transition(
             body=f"《{e.title}》V{e.seq} 已" + ("发布" if action == "publish" else "退回"),
         )
     return {"status": target}
-
-
-def units(s, eid):
-    return (
-        select(Unit)
-        .join(Chapter, Chapter.id == Unit.chapter)
-        .where(Chapter.edition == eid)
-        .order_by(Chapter.seq, Unit.seq)
-    )
-
-
-def completion(s, uid, eid):
-    ids = list(s.scalars(units(s, eid).where(Unit.required).with_only_columns(Unit.id)))
-    done = s.scalar(
-        select(func.count())
-        .select_from(Progress)
-        .where(Progress.unit.in_(ids), Progress.user == uid, Progress.done)
-    )
-    return len(ids) > 0 and done == len(ids)
 
 
 def progress_info(p, v):
@@ -200,6 +190,7 @@ def course_info(s, e, uid=None):
         **fields(e, "course", "title", "seq", "intro", "rules", "status"),
         "owner": c.owner,
         "category": c.category,
+        "category_name": get(s, Category, c.category).name if c.category else "",
         "teacher": get(s, User, c.owner).name,
         "units": rows,
         "percent": pct,
@@ -223,13 +214,23 @@ def courses(s: DB, u: Actor):
     }
 
 
-def assigned(uid):
-    visible = (
-        select(TaskCourse.edition)
-        .join(Enrollment, Enrollment.task == TaskCourse.task)
-        .where(Enrollment.user == uid)
+def weekly(s, uid):
+    # Spend is attributed to the server-accepted event day in company time (UTC+8).
+    now = datetime.now(timezone(timedelta(hours=8)))
+    start = now.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=6)
+    day = func.floor((Event.created - start.timestamp()) / 86400)
+    totals = dict(
+        s.execute(
+            select(day, func.sum(Event.seconds))
+            .join(Progress, Progress.id == Event.progress)
+            .where(Progress.user == uid, Event.created >= start.timestamp(), Event.seconds > 0)
+            .group_by(day)
+        ).all()
     )
-    return select(Edition).where(Edition.status == "published", Edition.id.in_(visible))
+    return [
+        {"day": (start + timedelta(days=i)).strftime("%m/%d"), "seconds": round(totals.get(i, 0), 1)}
+        for i in range(7)
+    ]
 
 
 @router.get("/learning")
@@ -237,10 +238,18 @@ def learning(s: DB, u: Actor):
     rows = [course_info(s, e, u.id) for e in s.scalars(assigned(u.id).order_by(Edition.id.desc()))]
     return {
         "courses": rows,
+        "week": weekly(s, u.id),
         "seconds": s.scalar(select(func.sum(Progress.seconds)).where(Progress.user == u.id)) or 0,
         "notes": [
-            {**fields(n, "unit", "body"), "title": get(s, Unit, n.unit).title}
-            for n in s.scalars(select(Note).where(Note.user == u.id).order_by(Note.id.desc()))
+            {**fields(n, "unit", "body"), "title": title, "at": bookmark_at(n.body, version)}
+            for n, title, version in s.execute(
+                select(Note, Unit.title, FileVersion)
+                .join(Unit, Note.unit == Unit.id)
+                .join(FileVersion, FileVersion.id == Unit.version)
+                .options(load_only(FileVersion.kind, FileVersion.info))
+                .where(Note.user == u.id)
+                .order_by(Note.id.desc())
+            )
         ],
     }
 
@@ -305,7 +314,9 @@ def beat(s: DB, u: Actor, unit_id: int, b: Heartbeat):
     data, percent = progress_info(p, v)
     threshold = e.rules["video" if media else "document"]
     if b.mode == "finish" and percent + 0.01 >= threshold and p.seconds >= e.rules["seconds"]:
-        p.done = True
+        if not p.done:
+            p.done = True
+            advance(s, u)
         data["done"] = True
     return data
 
@@ -318,6 +329,56 @@ class TextIn(Form):
 def note(s: DB, u: Actor, unit_id: int, b: TextIn):
     authorized(s, u, get(s, Unit, unit_id))
     return {"id": add(s, Note, user=u.id, unit=unit_id, body=b.body).id}
+
+
+# Keep anchors readable in existing notebooks and exports. Treat only in-range markers as links.
+def bookmark_at(body, version):
+    media = version.kind in ("audio", "video")
+    pattern = (
+        r"【书签 · ([0-9]{1,7}(?:[.][0-9]{1,3})?) 秒】" if media else r"【书签 · 第 ([0-9]{1,6}) 页】"
+    )
+    marker = re.fullmatch(pattern, body.partition("\n")[0])
+    if not marker:
+        return None
+    at = float(marker[1])
+    if media and 0 <= at < version.info.get("duration", 0):
+        return at
+    if version.kind in ("office", "pdf") and 1 <= at <= version.info.get("pages", 0):
+        return int(at)
+    return None
+
+
+class Bookmark(Form):
+    at: float = Field(ge=0, le=1000000, allow_inf_nan=False)
+    body: str = Field(default="", max_length=5000)
+
+
+@router.post("/units/{unit_id}/bookmarks")
+def bookmark(s: DB, u: Actor, unit_id: int, b: Bookmark):
+    unit = get(s, Unit, unit_id)
+    authorized(s, u, unit)
+    v = get(s, FileVersion, unit.version)
+    if v.kind in ("video", "audio"):
+        offset = int(b.at * 1000) / 1000
+        label = f"{offset:.3f}".rstrip("0").rstrip(".") + " 秒"
+    else:
+        require(b.at.is_integer(), "请选择完整页码", 422)
+        label = f"第 {int(b.at)} 页"
+    body = f"【书签 · {label}】" + ("\n" + b.body.strip() if b.body.strip() else "")
+    at = bookmark_at(body, v)
+    require(at is not None and len(body) <= 5000, "请检查书签位置或缩短笔记", 422)
+    row = s.scalar(select(Note).filter_by(user=u.id, unit=unit_id, body=body))
+    if not row:
+        row = add(s, Note, user=u.id, unit=unit_id, body=body)
+    return {"id": row.id, "at": at}
+
+
+@router.delete("/notes/{nid}")
+def remove_note(s: DB, u: Actor, nid: int):
+    row = s.scalar(select(Note).filter_by(id=nid, user=u.id).with_for_update())
+    require(row, "笔记不存在", 404)
+    s.delete(row)
+    return {"ok": True}
 
 
 class Rating(Form):
