@@ -35,7 +35,9 @@ Compose 的 init 执行迁移，成功后再启动服务。db、worker 与 api �
 
 上线前在目标目录执行 docker compose config --quiet、docker compose build 与 docker compose up -d，检查 docker compose ps、docker compose logs init api worker 和 /api/health。配置内网可达的 ClamAV 服务与匹配的流长度限制，在隔离环境实际检查拦截和超时失败路径。首次拉取依赖需要联网，离线部署须预先在构建机准备镜像与依赖。本轮已在 Colima 内的 Linux ARM64 容器验收，Windows 和其他部署环境仍需独立测试。
 
-## 0.3 本机入口
+## 0.4 本机入口
+
+沿用 0.3 数据卷和目录名，数据库结构不变。新配置的 HLS_HEIGHTS 默认 180,360,720,1080，增加低带宽档会多占转码时间和存储空间。原生现有 .env 如明确指定档位仍按原值处理。历史课件不会重新转换。业务 API 和 Worker 均接受可选 SCAN_HOST，配置后请验证两端均可连接扫描服务。部署后端与前端需同步更新。
 
 三个入口均仅绑定 127.0.0.1。课件、账号、会话和存储独立，修改一个实例的密码不会更新另外两个。新实例只初始化管理员，测试课程使用另外的临时库。请及时修改初始密码，配置文件只供本机管理员查看。
 

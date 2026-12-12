@@ -32,3 +32,10 @@ GET /excel/employees 下载员工模板，GET /excel/questions 下载题库模�
 
 `GET /practice` 返回当前用户可查看的任务、项目与历史。拥有 assign 的人员可查在职人员和可指派模板，拥有 assign 和 report 的人员可查看所有实操记录。仅有部门报表权限的人员可按原范围查看摘要。
 `POST /practice/projects` 创建模板，`POST /practice/assign` 指派任务。以实操任务 ID 调用 `POST /practice/{id}/submit`、`/mentor`、`/grade`。导师及考评员必须传本轮 submission ID。错误角色返回 403，状态已改变返回 409，参数错误返回 422。任务和报表行的 practice 为 null 或包含 id、status、score、veto 的对象。字段约束详见 openapi.json。
+
+## 0.4 学习与实操
+
+- GET /learning 增加 week 七日学习秒数，笔记可有 at。GET /learning/search?q=… 在获准课件中检索，at 表示文档页码、媒体秒数或空。GET /learning/{edition}/cover 仅返回已指派的视频或文档封面。
+- POST /units/{unit_id}/bookmarks 提交 at、可选 body，按用户与单元保存。DELETE /notes/{nid} 只允许删除本人笔记。GET /assets 增加排队中的 ahead、waiting 和处理尝试次数 attempts、更新时间 updated。
+- GET /paths 查询本人的岗位阶段。GET /paths/setup?position=… 查询配置及候选。POST /paths 以 position、level、title、goal、days、courses 和可选 paper 顺序发布。POST /paths/{enrollment}/reopen 为符合条件的员工开放一次岗位补考或延期，需指派权限，操作范围受任务所有者或全局报表权限控制。
+- POST /practice/{id}/submit-files 接受 multipart 表单。GET /practice/{id}/evidence/{submission}/{index} 按任务、轮次和序号鉴权，详见 [实操](PRACTICE.md)。完整字段见 [OpenAPI](openapi.json)。

@@ -2,9 +2,15 @@
 
 面向制造型企业的私有化培训平台。首个试运行版本已在本机 PostgreSQL 上验证上传、转换、课程审批、按人指派、断点学习、在线考试、导出与恢复。请先看 [验收记录](docs/PROGRESS.md) 和 [尚未验证的部分](docs/KNOWN_ISSUES.md)。仅在受控环境使用可信资料。
 
+## 0.4 岗位地图、课件检索与实操附件
+
+推荐本机 Docker 入口 http://127.0.0.1:8080 。管理员从「岗位地图」按岗位添加课程阶段。员工可以从课件正文跳到具体页，也能从字幕跳到视频时间点，保存个人书签。实操每轮可附照片、PDF 或短视频。新建地图目前仅可追加阶段，请用试点岗位验证。
+
+[试用步骤和管理规则](docs/LEARNING_04.md) · [实操附件](docs/PRACTICE.md) · [千人模拟与限制](docs/LOAD_04.md) · [三个本机入口](docs/DEPLOYMENT.md)
+
 ## 0.3 实操带教和离线课件处理
 
-新增[实操带教](docs/PRACTICE.md)、[幻灯片分步](docs/DYNAMIC_SLIDES.md)、[本机 OCR 和字幕草稿](docs/RECOGNITION.md)、自适应视频和预览审计。参阅[并发与弱网验证](docs/LOAD_STUDY.md)。目前实操收集文字现场记录，导师放行后由指定考评员逐项评分，返工后保留所有轮次。
+新增[实操带教](docs/PRACTICE.md)、[幻灯片分步](docs/DYNAMIC_SLIDES.md)、[本机 OCR 和字幕草稿](docs/RECOGNITION.md)、自适应视频和预览审计。参阅[并发与弱网验证](docs/LOAD_STUDY.md)。该版本实操收集文字现场记录，导师放行后由指定考评员逐项评分，返工后保留所有轮次。
 
 本次配置好的 Mac 可以打开 [Docker 试用](http://127.0.0.1:8080/practice)。初始账号为 admin，初始密码仅在本机 `.local/deploy03/docker.env` 的 BOOTSTRAP_PASSWORD。先改密，再从「实操带教」新建评分模板。停止后双击「启动 Docker 试用.command」。原生 8079 与 HTTPS 8443 是独立实例，账号不通用，详见[部署与恢复](docs/DEPLOYMENT.md)。
 
