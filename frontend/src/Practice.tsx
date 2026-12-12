@@ -1,8 +1,11 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
+import worker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { useSearchParams } from "react-router-dom";
 import {
   CalendarDays,
   ClipboardList,
+  Paperclip,
   Plus,
   RefreshCw,
   Send,
@@ -34,11 +37,13 @@ const stages = {
 type Step = { title: string; critical: boolean };
 type Project = { id: number; title: string; steps: Step[] };
 type Person = { id: number; name: string };
+type Attachment = { name: string; mime: string; size: number };
 type Submission = {
   id: number;
   created: number;
   record: string;
   note: string;
+  files?: Attachment[];
   status: Exclude<keyof typeof stages, "assigned">;
   mentor_note: string;
   grade: null | {
@@ -272,6 +277,240 @@ function TaskInfo({ item }: { item: Item }) {
   );
 }
 
+function size(bytes: number) {
+  return bytes < 1048576
+    ? Math.ceil(bytes / 1024) + " KiB"
+    : (bytes / 1048576).toFixed(1) + " MiB";
+}
+
+function FilePicker({
+  files,
+  set,
+}: {
+  files: File[];
+  set: (files: File[]) => void;
+}) {
+  const [error, showError] = useState("");
+  function choose(batch: File[]) {
+    const proposed = [...files, ...batch];
+    if (
+      proposed.length > 3 ||
+      proposed.reduce((n, f) => n + f.size, 0) > 8 * 1024 ** 2
+    )
+      return showError("本次选择未添加。每轮最多 3 件，合计不超过 8 MiB。");
+    if (batch.some((f) => !f.size || !/\.(jpe?g|png|mp4|pdf)$/i.test(f.name)))
+      return showError("本次选择未添加。请选择非空的照片、MP4 或 PDF。");
+    showError("");
+    set(proposed);
+  }
+  return (
+    <div className="practice-upload">
+      <label>
+        <span>
+          <Paperclip size={16} /> 本轮附件（选填）
+        </span>
+        <input
+          type="file"
+          multiple
+          aria-label="添加现场附件"
+          accept=".jpg,.jpeg,.png,.pdf,.mp4"
+          onChange={(e) => {
+            choose(Array.from(e.target.files ?? []));
+            e.target.value = "";
+          }}
+        />
+      </label>
+      <small>
+        JPG / PNG 照片、两分钟内的 H.264 MP4、静态 PDF 图纸或报告。最多 3
+        件，合计 8 MiB。提交后保留原件，请先确认已脱敏。
+      </small>
+      {error && (
+        <span role="alert" className="danger">
+          {error}
+        </span>
+      )}
+      {files.map((file, index) => (
+        <div className="practice-file" key={index}>
+          <span>
+            {file.name} <small>{size(file.size)}</small>
+          </span>
+          <button
+            type="button"
+            className="icon"
+            aria-label={"移除 " + file.name}
+            onClick={() => {
+              showError("");
+              set(files.filter((_, i) => i !== index));
+            }}
+          >
+            <Trash2 />
+          </button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+async function submitRecord(endpoint: string, v: Row, files: File[]) {
+  if (!files.length)
+    return api(endpoint + "/submit", { record: v.record, note: v.note });
+  const body = new FormData();
+  body.append("record", v.record);
+  body.append("note", v.note);
+  for (const file of files) body.append("files", file);
+  const response = await fetch("/api/" + endpoint + "/submit-files", {
+    method: "POST",
+    headers: { "X-MotorLearn": "1" },
+    body,
+  });
+  if (!response.ok)
+    throw new Error(
+      (await response.json().catch(() => ({}))).detail ||
+        "附件提交失败，请重试",
+    );
+}
+
+function EvidencePreview({ url, file }: { url: string; file: Attachment }) {
+  const [source, setSource] = useState(""),
+    [doc, setDoc] = useState<PDFDocumentProxy>();
+  const [page, go] = useState(1),
+    [failed, fail] = useState(false);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const abort = new AbortController();
+    let release = () => {};
+    async function load() {
+      const r = await fetch(url, { signal: abort.signal, cache: "no-store" });
+      if (!r.ok) throw new Error();
+      const data = await r.arrayBuffer();
+      if (data.byteLength !== file.size) throw new Error();
+      if (file.mime === "application/pdf") {
+        const pdf = await import("pdfjs-dist");
+        if (abort.signal.aborted) return;
+        pdf.GlobalWorkerOptions.workerSrc = worker;
+        const task = pdf.getDocument({
+          data,
+          enableXfa: false,
+          maxImageSize: 16000000,
+        });
+        release = () => {
+          void task.destroy();
+        };
+        const document = await task.promise;
+        if (!abort.signal.aborted) setDoc(document);
+      } else if (!abort.signal.aborted) {
+        const src = URL.createObjectURL(new Blob([data], { type: file.mime }));
+        release = () => URL.revokeObjectURL(src);
+        setSource(src);
+      }
+    }
+    load().catch(() => {
+      if (!abort.signal.aborted) fail(true);
+    });
+    return () => {
+      abort.abort();
+      release();
+    };
+  }, [url, file.mime, file.size]);
+  useEffect(() => {
+    if (!doc) return;
+    let cancelled = false,
+      render: RenderTask | undefined;
+    doc
+      .getPage(page)
+      .then(async (p) => {
+        if (cancelled || !canvas.current) return;
+        const original = p.getViewport({ scale: 1 });
+        const viewport = p.getViewport({
+          scale: 1800 / Math.max(original.width, original.height),
+        });
+        const el = canvas.current;
+        el.width = viewport.width;
+        el.height = viewport.height;
+        render = p.render({ canvas: el, viewport });
+        await render.promise;
+        p.cleanup();
+      })
+      .catch(() => {
+        if (!cancelled) fail(true);
+      });
+    return () => {
+      cancelled = true;
+      render?.cancel();
+    };
+  }, [doc, page]);
+  if (failed)
+    return (
+      <small role="alert">无法预览，请刷新页面确认权限或下载原件查看。</small>
+    );
+  if (doc)
+    return (
+      <>
+        <canvas ref={canvas} aria-label={file.name} />
+        <div className="row">
+          <button disabled={page === 1} onClick={() => go(page - 1)}>
+            上一页
+          </button>
+          {page} / {doc.numPages}
+          <button disabled={page === doc.numPages} onClick={() => go(page + 1)}>
+            下一页
+          </button>
+        </div>
+      </>
+    );
+  if (!source) return <small role="status">正在加载附件…</small>;
+  return file.mime === "video/mp4" ? (
+    <video
+      controls
+      playsInline
+      src={source}
+      aria-label={file.name}
+      onError={() => fail(true)}
+    />
+  ) : (
+    <img src={source} alt={file.name} onError={() => fail(true)} />
+  );
+}
+
+function Files({ item, h }: { item: Item; h: Submission }) {
+  const [active, toggle] = useState(-1);
+  if (!h.files?.length) return null;
+  return (
+    <div className="practice-files">
+      <small>本轮附件 · {h.files.length} 件</small>
+      {h.files.map((file, i) => {
+        const url =
+          "/api/practice/" + item.id + "/evidence/" + h.id + "/" + (i + 1);
+        return (
+          <div key={i} className="practice-attachment">
+            <div className="practice-file">
+              <span>
+                {file.name} <small>{size(file.size)}</small>
+              </span>
+              <button
+                aria-label={"预览 " + file.name}
+                aria-expanded={i === active}
+                onClick={() => toggle(i === active ? -1 : i)}
+              >
+                {i === active ? "收起" : "预览"}
+              </button>
+              <a
+                className="link"
+                href={url}
+                download={file.name}
+                aria-label={"下载 " + file.name}
+              >
+                下载
+              </a>
+            </div>
+            {active === i && <EvidencePreview url={url} file={file} />}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 function History({ item }: { item: Item }) {
   if (!item.history.length) return null;
   return (
@@ -279,7 +518,14 @@ function History({ item }: { item: Item }) {
       <h3>提交与评价记录</h3>
       {item.history
         .map((h, i) => (
-          <details key={h.id} open={i === item.history.length - 1}>
+          <details
+            key={h.id}
+            open={i === item.history.length - 1}
+            onToggle={(e) => {
+              if (!e.currentTarget.open)
+                e.currentTarget.querySelector("video")?.pause();
+            }}
+          >
             <summary>
               第 {i + 1} 次 ·{" "}
               {h.status === "rework"
@@ -300,6 +546,7 @@ function History({ item }: { item: Item }) {
                   <p>{h.note}</p>
                 </div>
               )}
+              <Files item={item} h={h} />
               {h.mentor_note && (
                 <div>
                   <small>
@@ -417,6 +664,7 @@ function Grade({ item, close }: { item: Item } & Close) {
 }
 
 function Detail({ item, close }: { item: Item } & Close) {
+  const [files, setFiles] = useState<File[]>([]);
   const me = useMe(),
     uid = me.id,
     canAct = action(item, me);
@@ -442,10 +690,7 @@ function Detail({ item, close }: { item: Item } & Close) {
           <Editor
             label={canAct}
             save={async (v) => {
-              await api(endpoint + "/submit", {
-                record: v.record,
-                note: v.note,
-              });
+              await submitRecord(endpoint, v, files);
               close();
               notify("现场记录已提交，请等待导师评价");
             }}
@@ -467,6 +712,7 @@ function Detail({ item, close }: { item: Item } & Close) {
                 placeholder="可填写记录编号或返工改进情况"
               />
             </label>
+            <FilePicker files={files} set={setFiles} />
           </Editor>
         )}
         {canAct && uid === item.mentor.id && (

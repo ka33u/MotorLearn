@@ -139,6 +139,49 @@ dialog:has(.practice-detail) {
 .practice-notes p {
   white-space: pre-wrap;
 }
+.practice-upload,
+.practice-files,
+.practice-attachment {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  min-width: 0;
+}
+.practice-upload input[type="file"] {
+  font-size: 0;
+}
+.practice-upload input::file-selector-button {
+  cursor: pointer;
+  color: var(--blue);
+  background: var(--soft);
+  font-size: 14px;
+  border-radius: 6px;
+  border: 0;
+  padding: 8px 14px;
+}
+.practice-upload input:focus-visible {
+  outline: 2px solid var(--blue);
+}
+.practice-file {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 10px;
+}
+.practice-file a,
+.practice-file button {
+  min-height: 38px;
+  padding: 5px 8px;
+}
+.practice-attachment img,
+.practice-attachment video,
+.practice-attachment canvas {
+  width: 100%;
+  max-height: 65dvh;
+  object-fit: contain;
+  border-radius: 6px;
+  background: #fff;
+}
 @media (max-width: 540px) {
   .practice-tabs button {
     padding: 9px 7px;

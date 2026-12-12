@@ -3,8 +3,6 @@
 import hashlib
 import logging
 import os
-import socket
-import struct
 import subprocess
 import time
 from pathlib import Path
@@ -13,7 +11,8 @@ from sqlalchemy import or_, select
 
 from backend.archives import check_zip
 from backend.db import Session, root
-from backend.models import FileVersion, Job
+from backend.models import Asset, FileVersion, Job, Message
+from backend.scanning import scan
 from workers.documents import document
 from workers.media import audiovisual
 from workers.media import ffmpeg as ffmpeg
@@ -29,23 +28,6 @@ def run(*args, timeout=180, stderr=False):
     }
     result = subprocess.run(args, env=env, capture_output=True, timeout=timeout, check=True)
     return result.stderr.decode("utf8", "replace") if stderr else result.stdout
-
-
-def scan(path):
-    host = os.getenv("SCAN_HOST")
-    if host:
-        with socket.create_connection((host, 3310), timeout=90) as sock, path.open("rb") as f:
-            sock.sendall(b"zINSTREAM\0")
-            while block := f.read(65536):
-                sock.sendall(struct.pack("!I", len(block)) + block)
-            sock.sendall(bytes(4))
-            if sock.recv(1024).strip(b"\0\n") != b"stream: OK":
-                raise ValueError("扫描未通过")
-    with path.open("rb") as f:
-        header = f.read(2048)
-    if b"EICAR-STANDARD-ANTIVIRUS-TEST-FILE" in header or header.startswith((b"MZ", b"\x7fELF", b"#!")):
-        raise ValueError("文件被拦截")
-    return header
 
 
 def convert(v, progress):
@@ -115,6 +97,14 @@ def once():
                 j.status = "ready"
             if "error" in kw:
                 j.status, j.error = "failed", kw["error"]
+            if j.status in {"ready", "failed"}:
+                asset = s.get(Asset, version.asset)
+                text = (
+                    "转换完成，请预览并审核"
+                    if j.status == "ready"
+                    else "转换失败，请到课件资源库查看原因"
+                )
+                s.add(Message(user=asset.owner, body=f"《{asset.name}》V{version.seq} {text}。"))
 
     try:
         update(100, result=convert(version, update))

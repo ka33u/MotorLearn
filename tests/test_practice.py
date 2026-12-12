@@ -1,5 +1,6 @@
 """Independent training tasks, reviewer separation and serialized practice decisions."""
 
+import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
@@ -8,12 +9,17 @@ from threading import Barrier
 import pytest
 from conftest import client, post, staff
 from openpyxl import load_workbook
+from PIL import Image
+from pypdf import PdfWriter
+from reportlab.pdfgen.canvas import Canvas
 from sqlalchemy import func, select
 from test_exam import paper
 
+from backend import evidence
 from backend.db import Session
 from backend.models import Enrollment, Grade, Plan, Practice, Submission, Task
 from backend.practice import practice_status
+from workers.media import ffmpeg
 
 STEPS = [
     {"title": "确认工单", "critical": True},
@@ -270,3 +276,234 @@ def test_scope_and_revoked_mentor_role(admin, team):
     mentor = client("mentor")
     assert not archive(mentor)["items"]
     rejected(mentor, f"{pid}/mentor", {"submission": sid, "note": "同意", "accept": True}, 403)
+
+
+def picture(fmt="PNG"):
+    data = BytesIO()
+    Image.new("RGB", (200, 100), "navy").save(data, format=fmt)
+    return data.getvalue()
+
+
+def report():
+    data = BytesIO()
+    c = Canvas(data)
+    c.drawString(70, 400, "Practice record")
+    c.save()
+    return data.getvalue()
+
+
+def evidence_post(c, pid, attachments, record=RECORD):
+    return c.post(
+        f"/api/practice/{pid}/submit-files",
+        data=record,
+        files=[("files", file) for file in attachments],
+    )
+
+
+def test_files_are_private_round_scoped_and_audited(admin, team, tmp_path):
+    post(admin, "roles", name="指派专员", permissions=["assign"])
+    staff(admin, "owner", "指派专员")
+    staff(admin, "another", "指派专员")
+    staff(admin, "other_assessor", "实操考评员")
+    post(admin, "roles", name="报表专员", permissions=["report"])
+    staff(admin, "reporter", "报表专员")
+    owner, learner = client("owner"), client("learner")
+    pid = post(owner, "practice/assign", **team)["id"]
+    video = tmp_path / "clip.mp4"
+    subprocess.run(
+        [
+            ffmpeg(),
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=duration=2:size=240x144:rate=12",
+            "-c:v",
+            "libx264",
+            "-movflags",
+            "+faststart",
+            video,
+        ],
+        check=True,
+        timeout=30,
+    )
+    jpg, clip, pdf = picture("JPEG"), video.read_bytes(), report()
+    # A structurally valid file with a declared duration over the allowed limit.
+    mvhd = clip.index(b"mvhd")
+    assert clip[mvhd + 4] == 0
+    duration = mvhd + 20
+    overlong = clip[:duration] + bytes.fromhex("ffffffff") + clip[duration + 4 :]
+    for invalid in [overlong, clip[:-1], clip.replace(b"avc1", b"hvc1")]:
+        assert evidence_post(learner, pid, [("录像.mp4", invalid, "video/mp4")]).status_code == 422
+    files = [
+        ("装配记录.jpg", jpg, "image/jpeg"),
+        ("现场片段.mp4", clip, "video/mp4"),
+        ("工程图纸.pdf", pdf, "application/pdf"),
+    ]
+    assert evidence_post(admin, pid, files).status_code == 403
+    first = evidence_post(learner, pid, files)
+    assert first.status_code == 200, first.text
+    sid = first.json()["id"]
+    assert evidence_post(learner, pid, files).status_code == 409
+    base = f"/api/practice/{pid}/evidence/{sid}/"
+    mentor = client("mentor")
+    for user in [learner, owner, admin, mentor, client("assessor")]:
+        meta = archive(user)["items"][0]["history"][0]["files"]
+        assert meta == [dict(name=name, size=len(data), mime=mime) for name, data, mime in files]
+        for i, (_, data, _) in enumerate(files, 1):
+            response = user.get(base + str(i))
+            assert response.status_code == 200 and response.content == data
+            assert response.headers["content-type"] == "application/octet-stream"
+            assert response.headers["content-disposition"].startswith("attachment;")
+            assert response.headers["x-content-type-options"] == "nosniff"
+            assert "no-store" in response.headers["cache-control"]
+    for name in ("reporter", "another", "other_assessor"):
+        person = client(name)
+        assert archive(person)["items"] == []
+        assert person.get(base + "1").status_code == 404
+    assert "装配记录" not in admin.get("/api/report").text
+    sheet = load_workbook(BytesIO(admin.get("/api/report?excel=true").content)).active
+    assert "装配记录" not in str(list(sheet.values))
+    assert "装配记录" not in learner.get("/api/tasks").text
+    assert admin.get("/api/assets").json()["files"] == []
+    post(mentor, f"practice/{pid}/mentor", submission=sid, note="补充记录", accept=False)
+    second = evidence_post(learner, pid, [("补充.png", picture(), "image/png")]).json()["id"]
+    assert learner.get(base + "1").content == jpg
+    assert learner.get(f"/api/practice/{pid}/evidence/{second}/1").content == picture()
+    assert learner.get(f"/api/practice/{pid}/evidence/{second}/2").status_code == 404
+    other = post(admin, "practice/assign", **{**team, "due": team["due"] + 100})["id"]
+    assert admin.get(f"/api/practice/{other}/evidence/{sid}/1").status_code == 404
+    assert admin.get(base + "0").status_code == 422
+    org = admin.get("/api/org").json()
+    staffer = next(u for u in org["users"] if u["id"] == team["mentor"])
+    body = {k: staffer[k] for k in ("name", "login", "dept", "position")}
+    body["roles"] = [next(r["id"] for r in org["roles"] if r["name"] == "普通员工")]
+    assert admin.put(f"/api/users/{staffer['id']}", json=body).is_success
+    assert mentor.get(base + "1").status_code == 401
+    assert client("mentor").get(base + "1").status_code == 404
+    events = [r for r in admin.get("/api/audit").json() if "实操附件" in r["action"]]
+    assert len([r for r in events if r["action"] == "提交实操附件"]) == 4
+    assert len([r for r in events if r["action"] == "查看实操附件"]) == 17
+    assert "装配记录" not in str(events)
+    with Session() as s:
+        meta = s.get(Submission, sid).evidence[1]
+    path = evidence.DIRECTORY / meta["key"]
+    path.write_bytes(b"x" * len(jpg))
+    assert learner.get(base + "1").status_code == 409
+    path.unlink()
+    assert learner.get(base + "1").status_code == 404
+
+
+def test_bad_files_rollback_scan_size_and_validation(admin, team, tmp_path, monkeypatch):
+    directory = tmp_path / "practice"
+    monkeypatch.setattr(evidence, "DIRECTORY", directory)
+    pid = post(admin, "practice/assign", **team)["id"]
+    learner = client("learner")
+    png, pdf = picture(), report()
+    writer = PdfWriter()
+    writer.add_blank_page(width=500, height=700)
+    writer.add_attachment("record.txt", b"internal sample")
+    embedded = BytesIO()
+    writer.write(embedded)
+    ok = ("photo.png", png, "image/png")
+    for bad in [
+        ("a.png", b"", "image/png"),
+        ("a.mp4", b"xxxxftypisomxxxx", "video/mp4"),
+        ("a.jpg", png, "image/jpeg"),
+        ("a.png", png, "text/html"),
+        ("a.pdf", b"%PDF-1.7\n%%EOF", "application/pdf"),
+        ("embedded.pdf", embedded.getvalue(), "application/pdf"),
+        ("a.pdf", pdf.replace(b"/PageMode", b"/OpenAction"), "application/pdf"),
+        ("a.pdf", pdf.replace(b"/PageMode", b"/Java#53cript"), "application/pdf"),
+        ("a.pdf", pdf.replace(b"/PageMode", b"/EmbeddedFiles"), "application/pdf"),
+        ("../bad.png", png, "image/png"),
+        ("a.html", png, "text/html"),
+        ("a.png", png + b"extra", "image/png"),
+    ]:
+        assert evidence_post(learner, pid, [ok, bad]).status_code == 422, bad[0]
+        assert not list(directory.iterdir())
+    assert evidence_post(learner, pid, [ok] * 4).status_code == 400
+    assert evidence_post(learner, pid, [ok], {"record": " "}).status_code == 422
+    assert (
+        evidence_post(learner, pid, [("big.png", bytes(evidence.LIMIT + 1), "image/png")]).status_code
+        == 413
+    )
+    assert (
+        evidence_post(
+            learner, pid, [("huge.png", bytes(evidence.LIMIT + 65536), "image/png")]
+        ).status_code
+        == 413
+    )
+    for failure, code in [(OSError, 503), (ValueError, 422)]:
+
+        def blocked(path, failure=failure):
+            raise failure()
+
+        monkeypatch.setattr(evidence, "scan", blocked)
+        assert evidence_post(learner, pid, [ok]).status_code == code
+    assert not list(directory.iterdir())
+    assert archive(learner)["items"][0]["history"] == []
+    assert not [r for r in admin.get("/api/audit").json() if "实操附件" in r["action"]]
+
+
+def test_simultaneous_evidence_submissions_keep_one_copy(admin, team, tmp_path, monkeypatch):
+    directory = tmp_path / "private"
+    monkeypatch.setattr(evidence, "DIRECTORY", directory)
+    pid = post(admin, "practice/assign", **team)["id"]
+    barrier = Barrier(2, timeout=10)
+
+    def upload(c):
+        barrier.wait()
+        return evidence_post(c, pid, [("photo.png", picture(), "image/png")])
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        responses = list(pool.map(upload, [client("learner"), client("learner")]))
+    assert sorted(r.status_code for r in responses) == [200, 409]
+    assert len(list(directory.iterdir())) == 1
+    assert len(archive(admin)["items"][0]["history"]) == 1
+
+
+def test_scan_holds_no_lock_and_detects_round_changes(admin, team, tmp_path, monkeypatch):
+    directory = tmp_path / "practice"
+    monkeypatch.setattr(evidence, "DIRECTORY", directory)
+    pid = post(admin, "practice/assign", **team)["id"]
+    learner, mentor = client("learner"), client("mentor")
+
+    def other_round(path):
+        # A text submission and a return must both commit while this scan is pending.
+        sid = post(learner, f"practice/{pid}/submit", **RECORD)["id"]
+        post(mentor, f"practice/{pid}/mentor", submission=sid, note="请补充", accept=False)
+
+    monkeypatch.setattr(evidence, "scan", other_round)
+    response = evidence_post(learner, pid, [("photo.png", picture(), "image/png")])
+    assert response.status_code == 409 and "轮次" in response.json()["detail"]
+    assert not list(directory.iterdir())
+    entries = archive(learner)["items"][0]["history"]
+    assert len(entries) == 1 and entries[0]["status"] == "rework" and entries[0]["files"] == []
+
+
+def test_scan_rechecks_session_and_parser_timeout_cleans_up(admin, team, tmp_path, monkeypatch):
+    directory = tmp_path / "practice"
+    monkeypatch.setattr(evidence, "DIRECTORY", directory)
+    pid = post(admin, "practice/assign", **team)["id"]
+    learner = client("learner")
+    files = [("report.pdf", report(), "application/pdf")]
+
+    def timeout(args, **kwargs):
+        assert "-I" in args and kwargs["timeout"] == 10 and kwargs["input"] == files[0][1]
+        assert set(kwargs["env"]) <= {"SYSTEMROOT", "LANG"}
+        raise subprocess.TimeoutExpired(args, 10)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(evidence.subprocess, "run", timeout)
+        assert evidence_post(learner, pid, files).status_code == 503
+    assert not list(directory.iterdir())
+
+    def revoke(path):
+        assert learner.post("/api/logout").status_code == 200
+
+    monkeypatch.setattr(evidence, "scan", revoke)
+    assert evidence_post(learner, pid, files).status_code == 401
+    assert not list(directory.iterdir())
+    assert archive(admin)["items"][0]["history"] == []

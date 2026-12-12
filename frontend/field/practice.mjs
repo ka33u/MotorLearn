@@ -1,5 +1,8 @@
 // Only run against the temporary SQLite service created by employee.py.
 import { chromium, expect } from "@playwright/test";
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 
 const {
@@ -15,6 +18,34 @@ if (
   !SCREEN_DIR
 )
   throw Error("请使用 employee.py --practice");
+
+// Create all samples inside this test's disposable directory, including in CI.
+const venv = fileURLToPath(new URL("../../.venv/bin/python", import.meta.url));
+if (
+  realpathSync(DATABASE_URL.slice("sqlite:///".length)) !==
+  realpathSync("test.db")
+)
+  throw Error("需要独立临时目录");
+execFileSync(existsSync(venv) ? venv : "python3", [
+  "-c",
+  String.raw`
+from PIL import Image, ImageDraw, ImageFont
+from reportlab.pdfgen.canvas import Canvas
+import shutil, subprocess, imageio_ffmpeg
+for name, label in [("现场.png","Inspection A"),("返工.jpg","Inspection B")]:
+    image=Image.new("RGB",(560,160),"navy")
+    ImageDraw.Draw(image).text((48,52),label,fill="white",font=ImageFont.load_default(size=38))
+    image.save(name)
+c=Canvas("报告.pdf")
+for i in (1,2):
+    c.drawString(70,700,"Evidence sheet " + str(i))
+    c.showPage()
+c.save()
+subprocess.run([shutil.which("ffmpeg") or imageio_ffmpeg.get_ffmpeg_exe(),"-v","error","-f","lavfi",
+                "-i","testsrc2=duration=3:size=320x180:rate=12","-c:v","libx264","-movflags","+faststart","录像.mp4"],
+               check=True,timeout=30)
+`,
+]);
 
 const browser = await chromium.launch({
   channel: process.env.CI ? undefined : "chrome",
@@ -136,6 +167,16 @@ async function submit(p, id, n) {
   if (n === 2) await expect(dialog(p)).toContainText("请补充复核依据");
   if (n === 3) await expect(dialog(p)).toContainText("关键项未达标，一票否决");
   await field(p, "现场记录").fill("第 " + n + " 轮现场实操，已核对铭牌数据。");
+  const files = field(p, "添加现场附件");
+  if (n === 1) {
+    await files.setInputFiles(["现场.png", "录像.mp4", "报告.pdf"]);
+    await files.setInputFiles(["返工.jpg"]);
+    await expect(dialog(p).getByRole("alert")).toContainText("每轮最多 3 件");
+    await button(dialog(p), "移除 报告.pdf").click();
+    await files.setInputFiles("报告.pdf");
+    await button(dialog(p), "移除 报告.pdf").scrollIntoViewIfNeeded();
+    await capture(p, "evidence-390");
+  } else if (n === 2) await files.setInputFiles("返工.jpg");
   if (n > 1) await field(p, "补充说明（选填）").fill("补充复核记录 " + n);
   await save(p, n === 1 ? "提交实操" : "重新提交");
   await expect(p.getByRole("article")).toContainText("待导师评价");
@@ -143,6 +184,48 @@ async function submit(p, id, n) {
 async function mentor(p, id, n) {
   await open(p, id);
   await expect(dialog(p)).toContainText("第 " + n + " 轮现场实操");
+  if (n === 1) {
+    await button(p, "预览 现场.png").click();
+    await expect
+      .poll(() =>
+        dialog(p)
+          .locator("img")
+          .evaluate((img) => img.naturalWidth),
+      )
+      .toBe(560);
+    await button(p, "预览 录像.mp4").click();
+    if (
+      await p.evaluate(
+        () =>
+          document
+            .createElement("video")
+            .canPlayType('video/mp4; codecs="avc1.42E01E"') !== "",
+      )
+    ) {
+      await expect
+        .poll(() =>
+          dialog(p)
+            .locator("video")
+            .evaluate((v) => v.videoWidth),
+        )
+        .toBe(320);
+    }
+    await button(p, "预览 报告.pdf").click();
+    const pdf = dialog(p).locator("canvas");
+    await expect
+      .poll(() => pdf.evaluate((el) => el.width))
+      .toBeGreaterThan(500);
+    await button(p, "下一页").click();
+    await expect(dialog(p)).toContainText("2 / 2");
+    const pending = p.waitForEvent("download");
+    await p.getByRole("link", { name: "下载 报告.pdf" }).click();
+    const download = await pending;
+    expect(download.suggestedFilename()).toBe("报告.pdf");
+    expect(readFileSync(await download.path())).toEqual(
+      readFileSync("报告.pdf"),
+    );
+  }
+  if (n === 2) await expect(button(p, "预览 返工.jpg")).toBeVisible();
   await field(p, "导师评语").fill(
     n === 1 ? "请补充复核依据" : "已核对现场记录，准予考评。",
   );
@@ -240,6 +323,12 @@ try {
     .filter({ hasText: "第 1 次" })
     .click();
   await expect(dialog(learner).getByText("请补充复核依据")).toBeVisible();
+  await button(learner, "预览 现场.png").click();
+  await expect(
+    dialog(learner).getByRole("img", { name: "现场.png" }),
+  ).toBeVisible();
+  await dialog(learner).locator("img").scrollIntoViewIfNeeded();
+  await capture(learner, "evidence-history-320");
   await button(learner, "关闭").click();
   await button(learner, "切换主题").click();
   await expect(learner.locator(".shell.dark")).toBeVisible();
@@ -262,6 +351,11 @@ try {
   const data = await request(learner, "practice");
   expect(data.items).toHaveLength(1);
   const history = data.items[0].history;
+  expect(history.map((h) => h.files.length)).toEqual([3, 1, 0]);
+  const r = await outsider.request.get(
+    "/api/practice/" + id + "/evidence/" + history[0].id + "/1",
+  );
+  expect(r.status()).toBe(404);
   expect(history.map((h) => h.status)).toEqual(["rework", "rework", "passed"]);
   expect(history[0].grade).toBeNull();
   expect(history[1].grade).toMatchObject({
@@ -292,7 +386,7 @@ try {
   await expect(dialog(outsider)).toContainText("逾期补交现场记录");
   expect(errors).toEqual([]);
   console.log(
-    "模板复用、两人下发、越权隔离、导师退回、关键项否决、复评通过、三轮历史、逾期补交、首页/任务/档案/报表入口、en-US UTC 和 zh-CN 上海时区、320 / 390 视口检查通过",
+    "模板复用、两人下发、越权隔离、附件上传与下载、分轮预览、导师退回、关键项否决、复评通过、三轮历史、逾期补交、首页/任务/档案/报表入口、en-US UTC 和 zh-CN 上海时区、320 / 390 视口检查通过",
   );
 } finally {
   await browser.close();

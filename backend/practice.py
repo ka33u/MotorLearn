@@ -3,12 +3,18 @@
 import time
 from typing import Annotated
 
-from fastapi import APIRouter, Path
-from pydantic import Field, StrictBool
+from anyio import CapacityLimiter
+from anyio.lowlevel import RunVar
+from fastapi import APIRouter, HTTPException, Path, Request, Response
+from pydantic import Field, StrictBool, ValidationError
 from sqlalchemy import or_, select, update
 from sqlalchemy.orm import aliased
+from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import UploadFile
 
-from .auth import DB, Actor, Form, Label, add, allow, audit, get, permissions, require
+from . import evidence
+from .auth import DB, Actor, Form, Label, add, allow, audit, current, get, permissions, require
+from .db import Session
 from .models import (
     Enrollment,
     Grade,
@@ -25,6 +31,7 @@ from .models import (
 )
 
 router = APIRouter(prefix="/api/practice")
+_uploads: RunVar[CapacityLimiter] = RunVar("practice-uploads")
 Identifier = Annotated[int, Field(strict=True, gt=0, le=2147483647)]
 PracticeID = Annotated[int, Path(gt=0, le=2147483647)]
 Feedback = Annotated[str, Field(min_length=1, max_length=2000)]
@@ -113,6 +120,47 @@ def _people(s):
     ]
 
 
+def _visible(stmt, u):
+    if "assign" in u.perms and "report" in u.perms:
+        return stmt
+    scope = [Enrollment.user == u.id]
+    if "teach" in u.perms:
+        scope.append(Practice.mentor == u.id)
+    if "assess" in u.perms:
+        scope.append(Practice.assessor == u.id)
+    if "assign" in u.perms:
+        stmt = stmt.join(Plan, Plan.id == Task.plan)
+        scope.append(Plan.owner == u.id)
+    return stmt.where(or_(*scope))
+
+
+@router.get(
+    "/{id}/evidence/{submission}/{index}",
+    summary="读取指定实操轮次的附件，序号从 1 开始",
+    response_class=Response,
+    responses={
+        200: {
+            "content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}}
+        }
+    },
+)
+def attachment(
+    s: DB, u: Actor, id: PracticeID, submission: PracticeID, index: Annotated[int, Path(ge=1, le=3)]
+):
+    stmt = (
+        select(Submission)
+        .join(Practice, Practice.id == Submission.practice)
+        .join(Enrollment, Enrollment.id == Practice.enrollment)
+        .join(Task, Task.id == Enrollment.task)
+        .where(Practice.id == id, Submission.id == submission)
+    )
+    entry = s.scalar(_visible(stmt, u))
+    require(entry and index < len(entry.evidence), "未找到附件", 404)
+    response = evidence.download(entry.evidence[index])
+    audit(s, u, "查看实操附件", f"{id}/{submission}/{index}")
+    return response
+
+
 @router.get("")
 def archive(s: DB, u: Actor):
     can_assign = "assign" in u.perms
@@ -130,16 +178,7 @@ def archive(s: DB, u: Actor):
         .outerjoin(Grade, Grade.submission == Submission.id)
         .order_by(Practice.id.desc(), Submission.id)
     )
-    if not (can_assign and "report" in u.perms):
-        scope = [Enrollment.user == u.id]
-        if "teach" in u.perms:
-            scope.append(Practice.mentor == u.id)
-        if "assess" in u.perms:
-            scope.append(Practice.assessor == u.id)
-        if can_assign:
-            stmt = stmt.join(Plan, Plan.id == Task.plan)
-            scope.append(Plan.owner == u.id)
-        stmt = stmt.where(or_(*scope))
+    stmt = _visible(stmt, u)
     items = {}
     for p, project, due, student, teacher, reviewer, entry, grade in s.execute(stmt):
         if p.id not in items:
@@ -162,6 +201,7 @@ def archive(s: DB, u: Actor):
                     "created": entry.created,
                     "record": entry.evidence[0]["record"],
                     "note": entry.evidence[0]["note"],
+                    "files": evidence.public(entry.evidence[1:]),
                     "status": entry.status,
                     "mentor_note": entry.mentor_note,
                     "grade": {**grade.scores, "veto": grade.veto} if grade else None,
@@ -257,10 +297,103 @@ def _pending(s, practice, submission, status):
 @router.post("/{id}/submit")
 def submit(s: DB, u: Actor, id: PracticeID, b: Evidence):
     p = _locked(s, Practice, id)
+    _check_submission(s, u, p)
+    return _record(s, u, p, b, [])
+
+
+def _check_submission(s, u, p):
     require(get(s, Enrollment, p.enrollment).user == u.id)
     latest = _latest(s, p.id)
     require(not latest or latest.status == "rework", "仅待提交或返工任务可以提交", 409)
-    entry = add(s, Submission, practice=p.id, evidence=[b.model_dump()], status="submitted")
+    return latest.id if latest else None
+
+
+def _preflight(request, id):
+    with Session.begin() as s:
+        u = current(request, s)
+        return u.id, _check_submission(s, u, get(s, Practice, id))
+
+
+def _finish_upload(request, id, body, uploads, snapshot):
+    # Do not hold a database connection or a row lock while scanning or parsing files.
+    with evidence.prepared(uploads) as files, Session.begin() as s:
+        u = current(request, s)
+        p = _locked(s, Practice, id)
+        require((u.id, _check_submission(s, u, p)) == snapshot, "实操轮次已变化，请刷新后重新提交", 409)
+        return _record(s, u, p, body, files)
+
+
+@router.post(
+    "/{id}/submit-files",
+    summary="提交现场记录与本轮附件（合计最多 8 MiB）",
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {
+                "multipart/form-data": {
+                    "schema": {
+                        "type": "object",
+                        "required": ["record", "files"],
+                        "properties": {
+                            "record": {"type": "string", "minLength": 1, "maxLength": 4000},
+                            "note": {"type": "string", "maxLength": 2000},
+                            "files": {
+                                "type": "array",
+                                "minItems": 1,
+                                "maxItems": 3,
+                                "items": {"type": "string", "format": "binary"},
+                            },
+                        },
+                    }
+                }
+            },
+        }
+    },
+)
+async def submit_files(id: PracticeID, request: Request):
+    length = request.headers.get("content-length", "")
+    require(
+        length.isdecimal() and len(length) <= 10 and int(length) <= evidence.LIMIT + 65536,
+        "附件合计不得超过 8 MiB",
+        413,
+    )
+    require(
+        request.headers.get("content-type", "").startswith("multipart/form-data;"),
+        "请使用表单提交附件",
+        415,
+    )
+    limiter = _uploads.get(None)
+    if limiter is None:
+        limiter = CapacityLimiter(3)
+        _uploads.set(limiter)
+    async with limiter:
+        snapshot = await run_in_threadpool(_preflight, request, id)
+        return await _receive(request, id, snapshot)
+
+
+async def _receive(request, id, snapshot):
+    async with request.form(max_files=3, max_fields=2, max_part_size=16384) as form:
+        uploads = form.getlist("files")
+        require(
+            uploads
+            and all(isinstance(f, UploadFile) for f in uploads)
+            and not set(form) - {"files", "record", "note"}
+            and len(form.getlist("record")) == 1
+            and len(form.getlist("note")) <= 1,
+            "请检查现场记录和附件",
+            422,
+        )
+        try:
+            body = Evidence(record=form["record"], note=form.get("note", ""))
+        except ValidationError:
+            raise HTTPException(422, "请填写现场记录（最多 4000 字），补充说明最多 2000 字") from None
+        return await run_in_threadpool(_finish_upload, request, id, body, uploads, snapshot)
+
+
+def _record(s, u, p, b, files):
+    entry = add(s, Submission, practice=p.id, evidence=[b.model_dump(), *files], status="submitted")
+    for index in range(1, len(files) + 1):
+        audit(s, u, "提交实操附件", f"{p.id}/{entry.id}/{index}")
     title = get(s, Project, p.project).title
     s.add(Message(user=p.mentor, body=f"《{title}》学员已提交现场记录，请导师审核。"))
     audit(s, u, "提交实操记录", entry.id)
