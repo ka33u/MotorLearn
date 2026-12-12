@@ -9,7 +9,7 @@ from backend.db import engine
 from . import auth, exams, excel, files, learning, org, training
 
 app = FastAPI(
-    title="MotorLearn", version="0.1.0", openapi_url="/api/openapi.json", docs_url=None, redoc_url=None
+    title="MotorLearn", version="0.2.0", openapi_url="/api/openapi.json", docs_url=None, redoc_url=None
 )
 
 

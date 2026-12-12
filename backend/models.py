@@ -176,7 +176,8 @@ class FileVersion(Row):
     size = col(Float, nullable=False)
     kind = txt()
     info = obj()
-    content = txt()
+    # Media segments and course lists never need the extracted text or caption payload.
+    content = col(Text, nullable=False, default="", deferred=True)
     approved = flag()
     __table_args__ = (UniqueConstraint("asset", "seq"), UniqueConstraint("asset", "digest"))
 

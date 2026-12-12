@@ -6,12 +6,13 @@ import time
 from pathlib import Path
 
 from fastapi import APIRouter, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from pydantic import Field
 from sqlalchemy import select
 from starlette.concurrency import run_in_threadpool
 
 from .auth import DB, Actor, Form, Label, add, allow, audit, fields, get, require
+from .captions import LANGUAGES, normalize
 from .db import root
 from .models import (
     Asset,
@@ -275,6 +276,43 @@ def process(s: DB, u: Actor, vid: int, action: str):
     audit(s, u, "课件 " + action, vid)
 
 
+@router.put(
+    "/captions/{vid}",
+    summary="提交待审视频的纯文本 WebVTT 字幕",
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {"text/vtt": {"schema": {"type": "string", "format": "binary"}}},
+        }
+    },
+)
+async def captions(s: DB, u: Actor, vid: int, lang: str, request: Request):
+    allow(u, "teach", "review")
+    require(lang in LANGUAGES, "请选择支持的字幕语言", 422)
+    size = request.headers.get("content-length", "")
+    require(size.isdigit() and 0 < int(size) <= 1024**2, "字幕需在 1 MiB 以内", 413)
+    data = await request.body()
+    require(len(data) == int(size), "字幕文件不完整", 422)
+    return await run_in_threadpool(save_captions, s, u, vid, lang, data)
+
+
+def save_captions(s, u, vid, lang, data):
+    v = get(s, FileVersion, vid, True)
+    require(can_read(s, u, v))
+    require(
+        v.kind == "video"
+        and not v.approved
+        and s.scalar(select(Job.status).filter_by(version=vid)) == "ready",
+        "仅允许为转换完成、待审核的视频添加字幕",
+        409,
+    )
+    v.content, count = normalize(data, v.info["duration"])
+    track = {"lang": lang, "label": LANGUAGES[lang], "count": count}
+    v.info = {**v.info, "captions": track}
+    audit(s, u, "设置视频字幕", vid)
+    return track
+
+
 def sign(u, vid, expiry):
     return hmac.digest(key, f"{u.id}:{u.session}:{vid}:{expiry}".encode(), "sha256").hex()
 
@@ -286,10 +324,12 @@ def access(s: DB, u: Actor, vid: int):
     require(s.scalar(select(Job.status).filter_by(version=vid)) == "ready", "未通过校验或仍在转换", 409)
     expiry = int(time.time()) + 900
     asset = get(s, Asset, v.asset)
+    preview = output(vid) / "preview.pdf"
     return {
         "base": f"/api/media/{vid}/{expiry}/{sign(u, vid, expiry)}/",
         "info": v.info,
         "kind": v.kind,
+        "preview_size": preview.stat().st_size if preview.is_file() else None,
         "download": asset.downloadable or asset.owner == u.id or "review" in u.perms,
     }
 
@@ -302,6 +342,11 @@ def media(s: DB, u: Actor, vid: int, expiry: int, signature: str, filename: str)
     v = get(s, FileVersion, vid)
     require(can_read(s, u, v))
     require(s.scalar(select(Job.status).filter_by(version=vid)) == "ready")
+    if filename == "motion.webp":
+        require(v.kind == "image" and v.info.get("animated"), "没有动态预览", 404)
+    if filename == "captions.vtt":
+        require(v.kind == "video" and v.info.get("captions"), "未添加字幕", 404)
+        return Response(v.content, media_type="text/vtt")
     if filename == "original":
         a = get(s, Asset, v.asset)
         require(a.downloadable or a.owner == u.id or "review" in u.perms)
@@ -309,7 +354,7 @@ def media(s: DB, u: Actor, vid: int, expiry: int, signature: str, filename: str)
         return FileResponse(raw(v.digest), filename=v.filename, media_type="application/octet-stream")
     require(
         re.fullmatch(
-            r"(preview\.pdf|audio\.m4a|image\.png|cover\.jpg|content\.txt|\d+\.m3u8|\d+-\d+\.ts)",
+            r"(preview\.pdf|audio\.m4a|image\.png|motion\.webp|cover\.jpg|content\.txt|\d+\.m3u8|\d+-\d+\.ts)",
             filename,
         ),
         "文件不存在",
@@ -321,6 +366,7 @@ def media(s: DB, u: Actor, vid: int, expiry: int, signature: str, filename: str)
         ".m3u8": "application/vnd.apple.mpegurl",
         ".ts": "video/mp2t",
         ".txt": "text/plain",
+        ".webp": "image/webp",
         ".m4a": "audio/mp4",
     }
     return FileResponse(path, media_type=mime.get(path.suffix))

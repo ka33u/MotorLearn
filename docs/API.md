@@ -13,3 +13,8 @@ GET /courses 查询可管理版本，POST /categories、/courses 与 /courses/{i
 
 ## 批量导入
 GET /excel/employees 下载员工模板，GET /excel/questions 下载题库模板，追加 ?export=true 导出本人题目。POST 同一路径，multipart/form-data 字段 file 上传 XLSX。整批在同一事务中，校验失败不返回密码或其他输入内容。可用 python -m scripts.openapi 刷新离线接口描述 docs/openapi.json。运行时地址为 /api/openapi.json。
+
+## 课件预览与字幕
+
+* 转换成功后，资源的 `info` 可含 `warnings`、`indexed_pages`、`encoding`、`frames` 和 `animated`。老版本可能缺少这些字段。仅当 `animated` 为真时通过签名地址读取 `motion.webp`，静态首帧仍为 `image.png`。访问返回的 `preview_size` 是 PDF 预览的字节数。
+* `PUT /captions/{vid}?lang=en` 直接发送 UTF-8 WebVTT 文件，需带 Content-Length，最大 1 MiB。支持 en、zh-CN、zh-TW、ja、de。限视频所属讲师或审核员，状态须已转换且未通过审核。重复提交替换当前字幕轨。仅支持纯文本和可选数字序号，1 至 10000 段，每段最多 2000 字。返回 lang、label、count，写入版本元数据并审计。签名地址加 `captions.vtt` 读取，同视频鉴权。课件库可搜索字幕正文。

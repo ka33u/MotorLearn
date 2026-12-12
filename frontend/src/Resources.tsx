@@ -62,6 +62,7 @@ export function Resources() {
     [query, filter] = useState(""),
     [text, set] = useState(""),
     [busy, progress] = useState(""),
+    [caption, setCaption] = useState<Row>(),
     [edit, show] = useState<Row>(),
     [folder, add] = useState(false),
     [preview, view] = useState<Row>();
@@ -137,7 +138,7 @@ export function Resources() {
       >
         <input
           style={{ width: "min(72%,420px)" }}
-          placeholder="搜索标题、标签或文档正文"
+          placeholder="搜索标题、标签、文档正文或字幕"
           value={text}
           onChange={(e) => set(e.target.value)}
         />
@@ -160,10 +161,25 @@ export function Resources() {
             版本: (r) => "V" + r.seq,
             大小: (r) => (r.size / 1048576).toFixed(2) + " MB",
             状态: (r) => (
-              <span title={r.error} className={r.error ? "danger" : "tag"}>
-                {r.approved ? "已审核" : labels[r.state]}
-                {r.state === "running" ? " " + r.progress + "%" : ""}
-              </span>
+              <div className="asset-state">
+                <span className={r.error ? "danger" : "tag"}>
+                  {r.approved ? "已审核" : labels[r.state]}
+                  {r.state === "running" ? " " + r.progress + "%" : ""}
+                </span>
+                {r.error && <small className="danger">{r.error}</small>}
+                {r.info.captions && (
+                  <small>
+                    {r.info.captions.label} · {r.info.captions.count} 条字幕
+                  </small>
+                )}
+                {r.info.pages > 1 && <small>{r.info.pages} 页</small>}
+                {r.info.warnings?.length > 0 && (
+                  <details>
+                    <summary>预览说明</summary>
+                    {r.info.warnings.join(" ")}
+                  </details>
+                )}
+              </div>
             ),
             引用: (r) => (
               <span title={r.references.join("、")}>
@@ -175,6 +191,11 @@ export function Resources() {
               <div className="row">
                 {r.state === "ready" && (
                   <button onClick={() => view(r)}>预览</button>
+                )}
+                {r.kind === "video" && r.state === "ready" && !r.approved && (
+                  <button onClick={() => setCaption(r)}>
+                    {r.info.captions ? "替换字幕" : "添加字幕"}
+                  </button>
                 )}
                 {r.state === "failed" && (
                   <button
@@ -218,6 +239,48 @@ export function Resources() {
         />
       ) : (
         <Status q={q} />
+      )}
+      {caption && (
+        <Dialog title="视频字幕" close={() => setCaption(undefined)}>
+          <Editor
+            label="保存字幕"
+            save={async (v) => {
+              if (v.file.size > 1024 * 1024) throw Error("字幕不能超过 1 MiB");
+              await api(
+                "captions/" + caption.id + "?lang=" + v.lang,
+                v.file,
+                "PUT",
+              );
+              setCaption(undefined);
+              notify("已保存字幕，可在审核前预览");
+            }}
+          >
+            <b>
+              {caption.filename} · V{caption.seq}
+            </b>
+            <label>
+              字幕语言
+              <select
+                name="lang"
+                defaultValue={caption.info.captions?.lang || "zh-CN"}
+              >
+                <option value="zh-CN">简体中文</option>
+                <option value="zh-TW">繁體中文</option>
+                <option value="en">English</option>
+                <option value="ja">日本語</option>
+                <option value="de">Deutsch</option>
+              </select>
+            </label>
+            <label>
+              WebVTT 字幕文件
+              <input type="file" accept=".vtt,text/vtt" name="file" required />
+            </label>
+            <small>
+              支持一条 UTF-8 纯文本字幕轨，最大 1
+              MiB。随视频一起审核，通过后锁定。
+            </small>
+          </Editor>
+        </Dialog>
       )}
       {preview && (
         <Dialog close={() => view(undefined)} title={preview.filename}>
