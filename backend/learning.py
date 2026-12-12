@@ -164,6 +164,19 @@ def completion(s, uid, eid):
     return len(ids) > 0 and done == len(ids)
 
 
+def progress_info(p, v):
+    data = fields(p, "done", "position", "seconds", "updated")
+    if v.kind in ("audio", "video"):
+        percent = 100 * sum(end - start for start, end in p.covered) / v.info["duration"]
+    else:
+        pages = v.info.get("pages", 1)
+        read = set(p.covered)
+        data["read_pages"] = len(read)
+        data["next_unread"] = next((n for n in range(1, pages + 1) if n not in read), None)
+        percent = len(read) * 100 / pages
+    return {**data, "percent": min(round(percent, 1), 100)}, percent
+
+
 def course_info(s, e, uid=None):
     c = get(s, Course, e.course)
     rows = []
@@ -177,7 +190,7 @@ def course_info(s, e, uid=None):
                 "section": ch.title,
                 "kind": v.kind,
                 "info": v.info,
-                "progress": fields(p, "done", "position", "seconds", "updated") if p else {},
+                "progress": progress_info(p, v)[0] if p else {},
             }
         )
     fb = s.scalar(select(Feedback).filter_by(user=uid, edition=e.id)) if uid else None
@@ -265,7 +278,7 @@ def beat(s: DB, u: Actor, unit_id: int, b: Heartbeat):
     if not p:
         p = add(s, Progress, user=u.id, unit=unit_id)
     if s.scalar(select(Event.id).filter_by(progress=p.id, nonce=b.nonce)):
-        return fields(p, "done", "position", "seconds")
+        return progress_info(p, v)[0]
     now = time.time()
     last = s.scalar(select(func.max(Progress.updated)).where(Progress.user == u.id))
     elapsed = max(0, now - last)
@@ -280,21 +293,21 @@ def beat(s: DB, u: Actor, unit_id: int, b: Heartbeat):
             dt = min(dt, distance / 0.7)
         else:
             dt = 0
-        percent = 100 * sum(end - start for start, end in p.covered) / duration
     else:
         pages = v.info.get("pages", 1)
         pos = min(max(1, int(b.position)), pages)
         if b.mode != "pause":
             p.covered = sorted(set(p.covered) | {pos})
-        percent = len(p.covered) * 100 / pages
     p.seconds += dt
     p.updated = now
     p.position = pos
     add(s, Event, progress=p.id, nonce=b.nonce, seconds=dt, created=now)
+    data, percent = progress_info(p, v)
     threshold = e.rules["video" if media else "document"]
     if b.mode == "finish" and percent + 0.01 >= threshold and p.seconds >= e.rules["seconds"]:
         p.done = True
-    return {**fields(p, "done", "position", "seconds"), "percent": min(round(percent, 1), 100)}
+        data["done"] = True
+    return data
 
 
 class TextIn(Form):

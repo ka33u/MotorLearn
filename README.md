@@ -2,6 +2,13 @@
 
 面向制造型企业的私有化培训平台。首个试运行版本已在本机 PostgreSQL 上验证上传、转换、课程审批、按人指派、断点学习、在线考试、导出与恢复。请先看 [验收记录](docs/PROGRESS.md) 和 [尚未验证的部分](docs/KNOWN_ISSUES.md)。仅在受控环境使用可信资料。
 
+## 0.2 课件与员工体验
+
+使用公开课件开展多轮验证，覆盖 Office/PDF 转换和索引、音视频转码、字幕定位、阅读进度、跨会话续学和手机布局。测试资料单独存放，未加入试用库。
+
+[阅读器和播放器实测](docs/FIELD_READER.md) · [员工首页与检索](docs/FIELD_EMPLOYEE.md) · [文档转换记录](docs/FIELD_DOCS.md) · [音视频验证数据](docs/FIELD_AV.md)
+
+
 ## 这台 Mac
 已经初始化的工作目录可直接访问 http://127.0.0.1:8079 。服务停止后双击「启动 MotorLearn.command」。账号 admin，首次口令见本机 .env 的 BOOTSTRAP_PASSWORD。首次进入请从头像菜单改密。左侧下方切换至管理端。
 

@@ -18,3 +18,7 @@ GET /excel/employees 下载员工模板，GET /excel/questions 下载题库模�
 
 * 转换成功后，资源的 `info` 可含 `warnings`、`indexed_pages`、`encoding`、`frames` 和 `animated`。老版本可能缺少这些字段。仅当 `animated` 为真时通过签名地址读取 `motion.webp`，静态首帧仍为 `image.png`。访问返回的 `preview_size` 是 PDF 预览的字节数。
 * `PUT /captions/{vid}?lang=en` 直接发送 UTF-8 WebVTT 文件，需带 Content-Length，最大 1 MiB。支持 en、zh-CN、zh-TW、ja、de。限视频所属讲师或审核员，状态须已转换且未通过审核。重复提交替换当前字幕轨。仅支持纯文本和可选数字序号，1 至 10000 段，每段最多 2000 字。返回 lang、label、count，写入版本元数据并审计。签名地址加 `captions.vtt` 读取，同视频鉴权。课件库可搜索字幕正文。
+
+## 学习位置与阅读覆盖
+
+`GET /learning` 中已有进度的单元，以及 `POST /units/{id}/heartbeat` 的成功或重复响应，均含 position、seconds、updated、done、percent。文档额外含 read_pages 和 next_unread，页码从 1 开始，全部读过后 next_unread 为空。音视频的 position 单位为秒，percent 按合并后的区间计算。跳转用 start 重新定位，不补计跳过的时长。重试需沿用原 nonce。

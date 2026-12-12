@@ -1,11 +1,10 @@
-import { useEffect, useState, useRef } from "react";
+import { Catalog, resume } from "./Catalog";
+import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
   Plus,
   BookOpen,
   CheckCircle2,
-  Play,
-  Star,
   ArrowUp,
   ArrowDown,
   Trash2,
@@ -15,10 +14,8 @@ import {
   date,
   Dialog,
   Editor,
-  Empty,
   Input,
   notify,
-  qc,
   run,
   Select,
   span,
@@ -29,6 +26,7 @@ import {
   useMe,
   type Row,
 } from "./ui";
+import { useProgress } from "./useProgress";
 import { Viewer } from "./Viewer";
 const state: Row = {
   draft: "草稿",
@@ -290,6 +288,7 @@ export function Courses() {
     assets = useData(teach ? "assets" : ""),
     [edit, show] = useState<Row>(),
     [peek, view] = useState<Row>(),
+    [expanded, expand] = useState<number>(),
     [category, add] = useState(false);
   if (!q.data) return <Status q={q} />;
   const { courses, categories } = q.data;
@@ -370,7 +369,13 @@ export function Courses() {
         }}
       />
       {peek && (
-        <Dialog title={peek.title} close={() => view(undefined)}>
+        <Dialog
+          title={peek.title}
+          close={() => {
+            view(undefined);
+            expand(undefined);
+          }}
+        >
           <div className="stack">
             <p>{peek.intro}</p>
             <small>
@@ -378,11 +383,21 @@ export function Courses() {
               {peek.rules.tags}
             </small>
             {peek.units.map((u: Row) => (
-              <details key={u.id}>
+              <details
+                key={u.id}
+                open={expanded === u.id}
+                onToggle={(e) => {
+                  if (e.currentTarget.open) expand(u.id);
+                  else
+                    expand((previous) =>
+                      previous === u.id ? undefined : previous,
+                    );
+                }}
+              >
                 <summary>
                   {u.section} / {u.title} · {u.required ? "必学" : "选学"}
                 </summary>
-                <Viewer id={u.version} />
+                {expanded === u.id && <Viewer id={u.version} />}
               </details>
             ))}
           </div>
@@ -409,55 +424,6 @@ export function Courses() {
     </>
   );
 }
-export function recent(c: Row) {
-  return [...c.units].sort(
-    (a, b) => (b.progress.updated || 0) - (a.progress.updated || 0),
-  )[0];
-}
-export function CourseCard({ course: c }: { course: Row }) {
-  return (
-    <article>
-      <div className="row between">
-        <span className="tag">
-          {c.rules.compulsory ? "必修" : "选修"} · {c.rules.difficulty}
-        </span>
-        <button
-          className="icon"
-          aria-label="收藏"
-          onClick={() =>
-            run(
-              () =>
-                api("feedback/" + c.id, {
-                  favorite: !c.favorite,
-                  rating: c.rating,
-                }),
-              c.favorite ? "已取消收藏" : "已收藏",
-            )
-          }
-        >
-          <Star fill={c.favorite ? "#ffb73a" : "none"} />
-        </button>
-      </div>
-      <h2>{c.title}</h2>
-      <small>
-        {c.teacher} · {c.units.length} 个单元 · {c.rules.minutes} 分钟
-      </small>
-      <p>{c.intro}</p>
-      <progress value={c.percent} max="100" />
-      <div className="row between">
-        <small>已完成 {c.percent}%</small>
-        <a href={"/learn?course=" + c.id} className="btn primary">
-          <Play />
-          {c.percent === 100
-            ? "复习课程"
-            : recent(c).progress.updated
-              ? "继续学习"
-              : "开始学习"}
-        </a>
-      </div>
-    </article>
-  );
-}
 function Player({
   course: c,
   unit: u,
@@ -469,76 +435,18 @@ function Player({
   notes: Row[];
   choose: (id: number) => void;
 }) {
-  const cursor = useRef({
-      position: u.progress.position || 0,
-      ready: false,
-      playing: false,
-    }),
-    [state, set] = useState(u.progress),
-    [text, change] = useState("");
-  const type = ["audio", "video"].includes(u.kind),
-    path = "units/" + u.id + "/";
-  const active = useRef(false);
-  async function beat(mode: string) {
-    const pos = cursor.current;
-    if (!pos.ready || active.current) return;
-    active.current = true;
-    try {
-      const out = await api(path + "heartbeat", {
-        nonce: crypto.randomUUID(),
-        position: pos.position,
-        mode,
-      });
-      set(out);
-      if (mode === "finish") {
-        await qc.invalidateQueries({ queryKey: ["learning"] });
-        if (out.done) notify("单元已完成");
-        else notify("尚未满足有效时长或阅读比例要求", true);
-      }
-    } catch (e: any) {
-      notify(e.message, true);
-    } finally {
-      active.current = false;
-    }
-  }
-  useEffect(() => {
-    let started = false;
-    let previous = cursor.current.position;
-    const tick = () => {
-      if (!cursor.current.ready || document.hidden) return;
-      if (!started) {
-        void beat("start");
-        started = true;
-      } else
-        void beat(
-          type &&
-            !cursor.current.playing &&
-            previous === cursor.current.position
-            ? "pause"
-            : "tick",
-        );
-      previous = cursor.current.position;
-    };
-    let last = 0;
-    const timer = setInterval(() => {
-      if (!started || Date.now() - last > 3000) {
-        tick();
-        last = Date.now();
-      }
-    }, 200);
-    const visibility = () => {
-      if (document.hidden) {
-        void beat("pause");
-        started = false;
-      } else tick();
-    };
-    document.addEventListener("visibilitychange", visibility);
-    return () => {
-      clearInterval(timer);
-      document.removeEventListener("visibilitychange", visibility);
-      if (started) void beat("tick");
-    };
-  }, []);
+  const { cursor, state, submitting, unsaved, available, beat, media } =
+    useProgress(u);
+  const [text, change] = useState("");
+  const path = "units/" + u.id + "/";
+  const index = c.units.findIndex((v: Row) => v.id === u.id);
+  const threshold = media ? c.rules.video : c.rules.document;
+  const seconds = Math.ceil(
+    Math.max(0, c.rules.seconds - (state.seconds || 0)),
+  );
+  const pages = u.info.pages || 1;
+  const missing = state.next_unread && state.next_unread < state.position;
+  const attachment = u.kind === "archive";
   return (
     <div className="study">
       <section>
@@ -548,20 +456,74 @@ function Player({
           start={u.progress.position || 0}
           cursor={cursor}
         />
-        <div className="row between">
-          <small>
-            有效学习 {span(state.seconds || 0)} · 最低 {c.rules.seconds} 秒 ·{" "}
-            {type ? "播放" : "阅读"} {state.percent ?? "—"}% / 要求{" "}
-            {type ? c.rules.video : c.rules.document}%
-          </small>
-          <button
-            className="primary"
-            onClick={() => beat("finish")}
-            disabled={state.done}
-          >
-            {state.done ? "已完成" : "完成本单元"}
-          </button>
-        </div>
+        {unsaved && (
+          <div className="row danger" role="alert">
+            进度尚未同步，请保持页面打开
+            <button onClick={() => beat("start")}>重新同步</button>
+          </div>
+        )}
+        {!attachment && (
+          <div className="row between reading-summary">
+            <div>
+              <b>
+                {media
+                  ? "已播放"
+                  : pages > 1
+                    ? "已读 " +
+                      (state.read_pages || 0) +
+                      " / " +
+                      pages +
+                      " 页 ·"
+                    : "已阅读"}{" "}
+                {state.percent ?? 0}%
+              </b>
+              <progress
+                aria-label="本单元学习进度"
+                max={100}
+                value={state.percent || 0}
+              />
+              <small>
+                要求 {threshold}% · 有效学习 {span(state.seconds || 0)}
+                {seconds > 0 && !state.done ? " · 还需 " + span(seconds) : ""}
+              </small>
+            </div>
+            {!state.done && missing && (
+              <button onClick={() => cursor.current.seek?.(state.next_unread)}>
+                补读第 {state.next_unread} 页
+              </button>
+            )}
+            <button
+              className="primary"
+              onClick={() => {
+                if (!cursor.current.ready) notify("请等课件加载完成", true);
+                else beat("finish");
+              }}
+              disabled={state.done || submitting || !available}
+            >
+              {state.done ? "已完成" : submitting ? "保存中…" : "完成本单元"}
+            </button>
+          </div>
+        )}
+        {c.units.length > 1 && (
+          <div className="row between unit-move">
+            <button
+              disabled={!index}
+              onClick={() => choose(c.units[index - 1].id)}
+            >
+              上一单元
+            </button>
+            <small>
+              {index + 1} / {c.units.length} 单元
+            </small>
+            <button
+              className={state.done ? "primary" : ""}
+              disabled={index + 1 === c.units.length}
+              onClick={() => choose(c.units[index + 1].id)}
+            >
+              下一单元
+            </button>
+          </div>
+        )}
       </section>
       <section className="outline">
         <h2>课程目录 · {c.percent}%</h2>
@@ -569,10 +531,15 @@ function Player({
           <div key={v.id}>
             {c.units[i - 1]?.chapter !== v.chapter && <h3>{v.section}</h3>}
             <button
+              aria-current={v.id === u.id ? "step" : undefined}
               className={v.id === u.id ? "active" : ""}
               onClick={() => choose(v.id)}
             >
-              {v.progress.done ? <CheckCircle2 /> : <BookOpen />}
+              {(u.id === v.id ? state.done : v.progress.done) ? (
+                <CheckCircle2 />
+              ) : (
+                <BookOpen />
+              )}
               {v.title}
               {!v.required && " · 选学"}
             </button>
@@ -629,63 +596,46 @@ function Player({
   );
 }
 export function Learn() {
+  const [params] = useSearchParams();
+  return <LearningRoute key={params.get("course") || "catalog"} />;
+}
+function LearningRoute() {
   const q = useData("learning"),
-    [params, set] = useSearchParams(),
-    [filter, search] = useState(""),
-    [fav, only] = useState(false);
-  if (!q.data) return <Status q={q} />;
-  const courses: Row[] = q.data.courses;
-  const c = courses.find((c) => c.id === Number(params.get("course")));
-  if (c) {
-    const u =
-      c.units.find((i: Row) => i.id === Number(params.get("unit"))) ||
-      recent(c);
-    return (
-      <>
-        <Title title={c.title} desc={c.teacher + " · V" + c.seq}>
-          <button onClick={() => set({})}>返回课程中心</button>
-        </Title>
-        <Player
-          key={u.id}
-          course={c}
-          unit={u}
-          notes={q.data.notes}
-          choose={(id) => set({ course: String(c.id), unit: String(id) })}
-        />
-      </>
-    );
-  }
-  const rows = courses.filter(
-    (c) =>
-      (!fav || c.favorite) &&
-      (c.title + c.teacher + c.rules.tags).includes(filter),
-  );
+    [params, set] = useSearchParams();
+  const courseId = Number(params.get("course"));
+  const c = q.data?.courses.find((r: Row) => r.id === courseId);
+  const unit = c?.units.find((r: Row) => r.id === Number(params.get("unit")));
+  useEffect(() => {
+    if (c && !unit && q.isFetchedAfterMount && !q.error) {
+      const next = new URLSearchParams(params);
+      next.set("unit", String(resume(c).id));
+      set(next, { replace: true });
+    }
+  }, [q.isFetchedAfterMount, q.error, c, unit, params, set]);
+  if (q.error) return <Status q={q} />;
+  if (!q.data || !q.isFetchedAfterMount || (c && !unit))
+    return <small role="status">正在同步学习进度…</small>;
+  if (!c) return <Catalog courses={q.data.courses} />;
+  const listParams = new URLSearchParams(params);
+  listParams.delete("course");
+  listParams.delete("unit");
   return (
     <>
-      <Title title="课程中心" desc="查看已指派的课程，学习进度自动同步" />
-      <div className="row">
-        <input
-          style={{ width: "min(60%,360px)" }}
-          placeholder="搜索课程、讲师或标签"
-          value={filter}
-          onChange={(e) => search(e.target.value)}
-        />
-        <button className={fav ? "active" : ""} onClick={() => only(!fav)}>
-          <Star />
-          我的收藏
-        </button>
-      </div>
-      {rows.length ? (
-        <div className="grid">
-          {rows.map((c) => (
-            <CourseCard key={c.id} course={c} />
-          ))}
-        </div>
-      ) : (
-        <section>
-          <Empty text="暂无匹配课程，请留意培训通知" />
-        </section>
-      )}
+      <Title title={c.title} desc={c.teacher + " · V" + c.seq}>
+        <button onClick={() => set(listParams)}>返回课程中心</button>
+      </Title>
+      <Player
+        key={unit.id}
+        course={c}
+        unit={unit}
+        notes={q.data.notes}
+        choose={(id) => {
+          const next = new URLSearchParams(params);
+          next.set("unit", String(id));
+          set(next);
+          window.scrollTo(0, 0);
+        }}
+      />
     </>
   );
 }

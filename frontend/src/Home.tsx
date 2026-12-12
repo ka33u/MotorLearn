@@ -14,7 +14,13 @@ import {
 } from "lucide-react";
 import { Link } from "react-router-dom";
 import { Motor } from "./Motor";
-import { CourseCard, recent } from "./Courses";
+import {
+  CourseCard,
+  Deadline,
+  planCourses,
+  lastActivity,
+  studyUrl,
+} from "./Catalog";
 import { Stats, Indicators } from "./Reports";
 import {
   date,
@@ -50,38 +56,65 @@ export function Home() {
       </>
     );
   const waiting = all.filter((t) => !t.done).sort((a, b) => a.due - b.due);
-  const current = courses
-    .filter((c) => c.percent < 100)
-    .sort(
-      (a, b) =>
-        (recent(b).progress.updated || 0) - (recent(a).progress.updated || 0),
-    )[0];
-  const finished = courses.filter((c) => c.percent === 100);
+  const plans = planCourses(courses, all);
+  const current = plans.find((p) => !p.finished);
+  const finished = plans.filter((p) => p.finished);
+  const focus = current || finished[0];
+  const inProgress = plans
+    .filter((p) => !p.finished && p.updated)
+    .sort((a, b) => b.updated - a.updated)[0];
   const manager = !!me.permissions.length;
   return (
     <>
-      <div className="welcome">
+      <div className="welcome learner-welcome">
         <div className="stack">
           <small>{me.settings.title}</small>
           <h1>你好，{me.name}</h1>
-          <p>
-            {waiting.length
-              ? "还有 " +
-                waiting.length +
-                " 项培训待完成，最近一项截止于 " +
-                date(waiting[0].due)
-              : "目前没有待完成的培训任务。"}
-          </p>
+          {current ? (
+            <div className="learner-next">
+              <strong>
+                {current.course.rules.compulsory ? "必修" : "选修"} ·{" "}
+                {current.course.title}
+              </strong>
+              <p>
+                {current.unit.title}
+                {current.due && (
+                  <>
+                    {" "}
+                    · <Deadline due={current.due} />
+                  </>
+                )}
+              </p>
+            </div>
+          ) : (
+            <p>
+              {waiting.length
+                ? "还有待完成的培训，请查看任务详情。"
+                : "目前没有待完成的培训任务。"}
+            </p>
+          )}
           <div className="row">
-            {current ? (
-              <Link className="btn" to={"/learn?course=" + current.id}>
-                继续学习
-                <ArrowRight />
-              </Link>
-            ) : (
-              <Link className="btn" to="/learn">
-                浏览课程
-                <ArrowRight />
+            <Link
+              className="btn"
+              to={
+                current
+                  ? studyUrl(current.course)
+                  : waiting.length
+                    ? "/tasks"
+                    : "/learn"
+              }
+            >
+              {current
+                ? current.action
+                : waiting.length
+                  ? "查看任务"
+                  : "浏览课程"}
+              <ArrowRight />
+            </Link>
+            {current && waiting.length > 0 && (
+              <Link to="/tasks">
+                {waiting.length} 项待办
+                <ChevronRight />
               </Link>
             )}
             {manager && (
@@ -102,43 +135,78 @@ export function Home() {
           ["学习笔记", learning.data.notes.length, NotebookPen, "#8261de"],
         ]}
       />
-      <div className="dashboard">
+      <div className="dashboard learner-dashboard">
         <section>
           <div className="row between">
-            <h2>{current ? "继续学习" : "最新课程"}</h2>
+            <h2>{current ? "学习安排" : "课程回顾"}</h2>
             <Link className="link" to="/learn">
               课程中心
               <ChevronRight />
             </Link>
           </div>
-          {current || courses[0] ? (
-            <CourseCard course={current || courses[0]} />
+          {focus ? (
+            <CourseCard plan={focus} />
           ) : (
             <Empty text="收到培训指派后，课程会显示在这里" />
+          )}
+          {inProgress && inProgress !== current && (
+            <Link
+              className="entry learner-last"
+              to={studyUrl(inProgress.course)}
+            >
+              <BookOpenCheck />
+              <div>
+                <small>继续上次学习</small>
+                {inProgress.course.title} · {inProgress.unit.title}
+              </div>
+              <ChevronRight />
+            </Link>
           )}
         </section>
         <section>
           <div className="row between">
-            <h2>培训日程</h2>
+            <h2>培训待办</h2>
             <Link to="/tasks" className="link">
               全部任务
               <ChevronRight />
             </Link>
           </div>
           {waiting.length ? (
-            waiting.slice(0, 4).map((t) => (
-              <Link key={t.id} to="/tasks" className="entry">
-                <CalendarDays />
-                <div>
-                  {t.title}
-                  <br />
-                  <small>
-                    {date(t.due)} 截止 · {t.exams.length} 场考试
-                  </small>
-                </div>
-                <ChevronRight />
-              </Link>
-            ))
+            waiting.slice(0, 4).map((t) => {
+              const next = plans.find(
+                (p) =>
+                  !p.finished &&
+                  t.courses.some((c: Row) => c.id === p.course.id),
+              );
+              const exams = t.exams.filter((e: Row) => !e.passed).length;
+              return (
+                <Link
+                  key={t.id}
+                  to={next ? studyUrl(next.course) : "/tasks"}
+                  className="entry"
+                >
+                  <CalendarDays />
+                  <div>
+                    <b>{t.title}</b>
+                    <small>
+                      <Deadline due={t.due} />
+                    </small>
+                    {next ? (
+                      <span>
+                        {next.action} · {next.course.title}
+                      </span>
+                    ) : (
+                      <span>
+                        {t.learned && exams
+                          ? exams + " 场考试待通过"
+                          : "查看任务详情"}
+                      </span>
+                    )}
+                  </div>
+                  <ChevronRight />
+                </Link>
+              );
+            })
           ) : (
             <Empty text="暂无待办" />
           )}
@@ -192,12 +260,12 @@ export function Profile() {
           课程: "title",
           版本: (r) => "V" + r.seq,
           进度: (r) => r.percent + "%",
-          最近学习: (r) =>
-            recent(r).progress.updated
-              ? date(recent(r).progress.updated)
-              : "尚未开始",
+          最近学习: (r) => {
+            const when = lastActivity(r);
+            return when ? date(when) : "尚未开始";
+          },
           操作: (r) => (
-            <Link className="link" to={"/learn?course=" + r.id}>
+            <Link className="link" to={studyUrl(r)}>
               进入课程
             </Link>
           ),

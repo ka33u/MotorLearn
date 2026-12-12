@@ -17,3 +17,7 @@ python -m scripts.browser --postgres
 ```
 
 数据库回归仅对测试环境操作。后端测试始终使用独立临时 SQLite 文件，浏览器集成指定 --postgres 后通过本机 PostgreSQL 工具新建两库，执行真实迁移、备份、恢复与跨进程复查。浏览器工具监听随机回环端口。本机需要 Chrome，CI 配置安装 Chromium。screenshots、日志和敏感环境配置均排除在版本库之外。
+
+## 可选公开课件回归
+
+真实文件放在忽略目录。复测前核对来源和摘要，保持测试库与业务库分离。按[文档](FIELD_DOCS.md)、[音视频](FIELD_AV.md)、[员工首页](FIELD_EMPLOYEE.md)、[阅读器与播放器](FIELD_READER.md)中的样本清单与命令执行。脚本不负责下载。文件和含课件的截图不得打入源码或演示包。

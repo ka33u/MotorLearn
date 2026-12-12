@@ -55,3 +55,45 @@ def test_learning(admin):
 
 def test_intervals():
     assert merge([[0, 3], [6, 10]], 2, 8) == [[0, 10]]
+
+
+def test_reading_gaps_and_resumed_progress(admin):
+    from io import BytesIO
+
+    from pypdf import PdfWriter
+
+    data = BytesIO()
+    with PdfWriter() as writer:
+        for _ in range(4):
+            writer.add_blank_page(width=600, height=400)
+        writer.write(data)
+    vid = upload(admin, "four-pages.pdf", data.getvalue())
+    assert once()
+    post(admin, f"versions/{vid}/approve")
+    eid = post(
+        admin,
+        "courses",
+        title="阅读进度",
+        chapters=[dict(title="四页", units=[dict(title="文档", version=vid)])],
+    )["id"]
+    post(admin, f"courses/{eid}/submit")
+    post(admin, f"courses/{eid}/publish")
+    uid, _ = staff(admin)
+    post(admin, "tasks", title="阅读检查", kind="专项培训", due=4000000000, courses=[eid], users=[uid])
+    c = client("learner")
+
+    def latest():
+        return c.get("/api/learning").json()["courses"][0]["units"][0]
+
+    path = f"units/{latest()['id']}/heartbeat"
+    first = post(c, path, position=1, nonce="one", mode="start")
+    assert first["read_pages"] == 1 and first["next_unread"] == 2
+    assert first == post(c, path, position=3, nonce="one")
+    skipped = post(c, path, position=4, nonce="end", mode="finish")
+    assert not skipped["done"] and skipped["percent"] == 50 and skipped["next_unread"] == 2
+    assert latest()["progress"] == skipped
+    assert post(c, path, position=3, nonce="pause", mode="pause")["read_pages"] == 2
+    assert post(c, path, position=2, nonce="two")["next_unread"] == 3
+    done = post(c, path, position=3, nonce="three", mode="finish")
+    assert done["done"] and done["read_pages"] == 4 and done["next_unread"] is None
+    assert latest()["progress"] == done

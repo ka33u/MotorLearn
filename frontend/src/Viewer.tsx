@@ -1,223 +1,391 @@
-import { useEffect, useState, useRef } from "react";
-import { Maximize, Download, ZoomIn, ZoomOut } from "lucide-react";
+import { useEffect, useState, useRef, type RefObject } from "react";
+import {
+  Maximize,
+  Download,
+  ZoomIn,
+  ZoomOut,
+  ChevronLeft,
+  ChevronRight,
+} from "lucide-react";
+import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
 import worker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
-import { Status, useData, type Row } from "./ui";
-export type Cursor = { position: number; playing: boolean; ready: boolean };
-type Props = { id: number; start?: number; cursor?: { current: Cursor } };
+import { api, notify, type Row } from "./ui";
+import { Media } from "./Media";
+import "./reader.css";
+
+export type Cursor = {
+  position: number;
+  playing: boolean;
+  ready: boolean;
+  seek?: (page: number) => void;
+  signal?: (event: "ready" | "seek" | "pause" | "play") => void;
+};
+type Props = { id: number; start?: number; cursor?: RefObject<Cursor> };
+export function ready(cursor: Cursor, pos: number) {
+  cursor.position = pos;
+  cursor.ready = true;
+  cursor.signal?.("ready");
+}
 export function Viewer({ id, start = 0, cursor }: Props) {
-  const q = useData("access/" + id, 720000),
-    data = q.data;
-  const [loaded, setLoaded] = useState(false);
-  const [page, go] = useState(Math.max(1, Math.round(start))),
-    [zoom, scale] = useState(1),
-    [height, quality] = useState(0),
-    [text, set] = useState(""),
-    [error, err] = useState("");
-  const canvas = useRef<HTMLCanvasElement>(null),
-    media = useRef<HTMLVideoElement & HTMLAudioElement>(null),
-    box = useRef<HTMLDivElement>(null);
-  const initial = useRef(start),
-    base = data?.base,
-    kind = data?.kind,
-    info = data?.info;
+  const fallback = useRef<Cursor>({
+    position: start,
+    ready: false,
+    playing: false,
+  });
+  const current = (cursor ?? fallback).current;
+  const box = useRef<HTMLDivElement>(null);
+  const [data, set] = useState<Row>();
+  const [attempt, retry] = useState(0);
+  const [error, report] = useState("");
+  function err(message: string) {
+    current.ready = false;
+    current.playing = false;
+    report(message);
+  }
+  const [moving, animate] = useState(
+    () => !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+  );
+  const [text, setText] = useState("");
+  const kind = data?.kind,
+    info = data?.info,
+    base = data?.base;
+  // A note or rating invalidates the catalogue, but must not restart the player.
+  useEffect(() => {
+    let active = true,
+      timer = 0,
+      expires = 0,
+      pending = false;
+    async function refresh() {
+      if (!active || pending || Date.now() < expires) return;
+      pending = true;
+      try {
+        const row = await api("access/" + id);
+        if (!active) return;
+        set(row);
+        expires = Date.now() + 720000;
+        timer = window.setTimeout(refresh, 720100);
+      } catch (e: any) {
+        if (active) {
+          current.ready = false;
+          err(e.message);
+        }
+      } finally {
+        pending = false;
+      }
+    }
+    void refresh();
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [id, attempt]);
   useEffect(() => {
     if (!base) return;
-    let cancelled = false,
-      clean = () => {};
-    const current = cursor?.current;
-    const ready = (pos: number) => {
-      if (current && !cancelled) {
-        current.ready = true;
-        current.position = pos;
-      }
-    };
-    async function load() {
-      if (["pdf", "office"].includes(kind)) {
-        const pdf = await import("pdfjs-dist");
-        if (cancelled) return;
-        pdf.GlobalWorkerOptions.workerSrc = worker;
-        const loading = pdf.getDocument({
-          url: base + "preview.pdf",
+    const controller = new AbortController();
+    if (kind === "text") {
+      fetch(base + "content.txt", { signal: controller.signal })
+        .then((r) => {
+          if (!r.ok) throw Error();
+          return r.text();
+        })
+        .then((s) => {
+          if (!controller.signal.aborted) {
+            setText(s);
+            ready(current, 1);
+          }
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) err("文本读取失败");
         });
-        let render: any;
-        clean = () => {
-          render?.cancel();
-          void loading.destroy();
-        };
-        const doc = await loading.promise,
-          p = await doc.getPage(page);
-        if (cancelled || !canvas.current) return;
-        const view = p.getViewport({
-          scale: 1800 / Math.max(p.view[2], p.view[3]),
-        });
-        canvas.current.width = view.width;
-        canvas.current.height = view.height;
-        render = p.render({ canvas: canvas.current, viewport: view });
-        await render.promise;
-        ready(page);
-      } else if (kind === "text") {
-        const res = await fetch(base + "content.txt");
-        if (!res.ok) throw Error();
-        set(await res.text());
-        ready(1);
-      } else if (media.current) {
-        const el = media.current,
-          resume = !el.paused;
-        const from = el.currentTime || initial.current;
-        setLoaded(false);
-        el.onloadedmetadata = () => {
-          setLoaded(true);
-          el.currentTime = from;
-          ready(from);
-          if (resume) void el.play();
-        };
-        el.ontimeupdate = () => {
-          initial.current = el.currentTime;
-          ready(el.currentTime);
-        };
-        el.onplaying = () => {
-          if (current) current.playing = true;
-        };
-        el.onpause = el.onwaiting = () => {
-          if (current) current.playing = false;
-        };
-        if (kind === "audio") {
-          el.src = base + "audio.m4a";
-          return;
-        }
-        const url = base + (height || info.heights.at(-1)) + ".m3u8";
-        if (el.canPlayType("application/vnd.apple.mpegurl")) el.src = url;
-        else {
-          const Hls = (await import("hls.js")).default;
-          if (cancelled) return;
-          const hls = new Hls();
-          clean = () => hls.destroy();
-          hls.loadSource(url);
-          hls.attachMedia(el);
-          hls.on(Hls.Events.ERROR, (_, e) => {
-            if (e.fatal) err("播放失败，请刷新后重试");
-          });
-        }
-      } else ready(1);
     }
-    if (current) current.ready = false;
+    return () => controller.abort();
+  }, [base, kind]);
+  if (error)
+    return (
+      <div className="row" role="alert">
+        {error}
+        <button
+          onClick={() => {
+            set(undefined);
+            err("");
+            retry((v) => v + 1);
+          }}
+        >
+          重新加载
+        </button>
+      </div>
+    );
+  if (!data) return <small role="status">正在获取课件…</small>;
+  const actions = (
+    <div className="row reader-actions">
+      {data.download && (
+        <a className="btn" href={base + "original"}>
+          <Download />
+          原件
+        </a>
+      )}
+      {document.fullscreenEnabled && (
+        <button
+          className="icon"
+          aria-label="全屏"
+          title="切换全屏"
+          onClick={async () => {
+            try {
+              if (document.fullscreenElement) await document.exitFullscreen();
+              else await box.current?.requestFullscreen();
+            } catch {
+              notify("当前设备无法进入全屏", true);
+            }
+          }}
+        >
+          <Maximize />
+        </button>
+      )}
+    </div>
+  );
+  const props = { data, current, actions, err };
+  return (
+    <div className="viewer stack" ref={box}>
+      {kind === "office" || kind === "pdf" ? (
+        <Paper {...props} />
+      ) : kind === "video" || kind === "audio" ? (
+        <Media {...props} />
+      ) : (
+        <>
+          <div className="row between">
+            <small>
+              {kind === "text"
+                ? info.encoding || "UTF-8"
+                : kind === "image"
+                  ? "图片课件"
+                  : "压缩附件"}
+            </small>
+            {info.animated && (
+              <button onClick={() => animate(!moving)}>
+                {moving ? "查看静态首帧" : "播放动图"}
+              </button>
+            )}
+            {actions}
+          </div>
+          {kind === "text" && <pre>{text}</pre>}
+          {kind === "image" && (
+            <img
+              src={
+                base + (info.animated && moving ? "motion.webp" : "image.png")
+              }
+              alt="图片课件"
+              onLoad={() => ready(current, 1)}
+              onError={() => err("图片加载失败")}
+            />
+          )}
+          {kind === "archive" && <small>压缩附件仅可在授权后下载原件。</small>}
+        </>
+      )}
+      {info.warnings?.map((message: string) => (
+        <small className="reader-hint" key={message}>
+          {message}
+        </small>
+      ))}
+      {kind === "office" && !info.warnings?.length && (
+        <small>Office 静态预览，动画及交互效果请按授权查看原件。</small>
+      )}
+    </div>
+  );
+}
+export type ViewProps = {
+  data: Row;
+  current: Cursor;
+  actions: React.ReactNode;
+  err: (message: string) => void;
+};
+function Paper({ data, current, actions, err }: ViewProps) {
+  const pages = data.info.pages;
+  const [active, open] = useState<{ url: string; doc: PDFDocumentProxy }>();
+  // Small previews stream in full on first load. Only ranged documents need a fresh URL.
+  const ranged = data.preview_size > 16 * 1024 ** 2;
+  const initial = useRef(data.base);
+  const source = ranged ? data.base : initial.current;
+  const doc = active?.url === source ? active?.doc : undefined;
+  const [page, go] = useState(() =>
+    Math.min(pages, Math.max(1, Math.floor(current.position))),
+  );
+  const [shown, mark] = useState(0);
+  const [zoom, scale] = useState(1);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const stage = useRef<HTMLDivElement>(null);
+  const loading = !doc || page !== shown;
+  useEffect(() => {
+    let stopped = false,
+      destroy = () => {};
+    current.ready = false;
+    async function load() {
+      const pdf = await import("pdfjs-dist");
+      if (stopped) return;
+      pdf.GlobalWorkerOptions.workerSrc = worker;
+      const task = pdf.getDocument({
+        url: source + "preview.pdf",
+        disableRange: !ranged,
+      });
+      destroy = () => {
+        void task.destroy();
+      };
+      const instance = await task.promise;
+      if (!stopped) open({ url: source, doc: instance });
+    }
     load().catch(() => {
-      if (!cancelled) err("课件加载失败，请刷新后重试");
+      if (!stopped) err("文档加载失败，请检查网络后重试");
+    });
+    return () => {
+      stopped = true;
+      destroy();
+    };
+  }, [source]);
+  useEffect(() => {
+    if (!doc) return;
+    let cancelled = false,
+      rendering: RenderTask | undefined;
+    current.ready = false;
+    async function paint() {
+      const p = await doc!.getPage(page);
+      if (cancelled || !canvas.current) return;
+      const original = p.getViewport({ scale: 1 });
+      const view = p.getViewport({
+        scale: 1920 / Math.max(original.width, original.height),
+      });
+      const el = canvas.current;
+      el.width = view.width;
+      el.height = view.height;
+      rendering = p.render({ canvas: el, viewport: view });
+      await rendering.promise;
+      if (cancelled) return;
+      if (shown !== page) stage.current?.scrollTo(0, 0);
+      mark(page);
+      ready(current, page);
+      p.cleanup();
+    }
+    paint().catch(() => {
+      if (!cancelled) err("无法显示这一页，请重新加载");
     });
     return () => {
       cancelled = true;
-      clean();
+      rendering?.cancel();
     };
-  }, [base, page, height]);
-  if (!data) return <Status q={q} />;
-  const doc = ["office", "pdf"].includes(kind);
+  }, [doc, page]);
+  useEffect(() => {
+    current.seek = (n) => {
+      if (n >= 1 && n <= pages) go(n);
+    };
+    function arrow(e: KeyboardEvent) {
+      if (
+        loading ||
+        e.altKey ||
+        e.metaKey ||
+        e.ctrlKey ||
+        e.shiftKey ||
+        (e.target as HTMLElement)?.closest?.(
+          "input,textarea,select,[contenteditable]",
+        )
+      )
+        return;
+      if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+        e.preventDefault();
+        current.seek?.(page + (e.key === "ArrowLeft" ? -1 : 1));
+      }
+    }
+    window.addEventListener("keydown", arrow);
+    return () => {
+      current.seek = undefined;
+      window.removeEventListener("keydown", arrow);
+    };
+  }, [page, loading, pages]);
   return (
-    <div className="viewer stack" ref={box}>
-      <div className="row between">
-        <div className="row">
-          {doc && (
-            <>
-              <button disabled={page === 1} onClick={() => go(page - 1)}>
-                上一页
-              </button>
-              <b>
-                {page} / {info.pages}
-              </b>
-              <button
-                disabled={page >= info.pages}
-                onClick={() => go(page + 1)}
-              >
-                下一页
-              </button>
-              <button
-                className="icon"
-                aria-label="缩小"
-                onClick={() => scale(Math.max(0.5, zoom - 0.25))}
-              >
-                <ZoomOut />
-              </button>
-              <button
-                className="icon"
-                aria-label="放大"
-                onClick={() => scale(Math.min(3, zoom + 0.25))}
-              >
-                <ZoomIn />
-              </button>
-            </>
-          )}
-          {kind === "video" &&
-            info.heights.map((h: number) => (
-              <button
-                key={h}
-                className={
-                  (height || info.heights.at(-1)) === h ? "active" : ""
-                }
-                onClick={() => quality(h)}
-              >
-                {h}P
-              </button>
-            ))}
-          {["video", "audio"].includes(kind) && (
-            <label className="row">
-              倍速
-              <select
-                style={{ width: "auto" }}
-                defaultValue="1"
-                onChange={(e) => {
-                  if (media.current)
-                    media.current.playbackRate = +e.target.value;
-                }}
-              >
-                {[0.75, 1, 1.25, 1.5, 2].map((n) => (
-                  <option key={n}>{n}</option>
-                ))}
-              </select>
-            </label>
-          )}
-        </div>
-        <div className="row">
-          {data.download && (
-            <a className="btn" href={base + "original"}>
-              <Download />
-              原件
-            </a>
-          )}
+    <>
+      <div className="row between reader-toolbar">
+        <div className="row page-turn">
           <button
-            aria-label="全屏"
-            onClick={() =>
-              document.fullscreenElement
-                ? document.exitFullscreen()
-                : box.current?.requestFullscreen()
-            }
+            aria-label="上一页"
+            title="上一页 ←"
+            disabled={loading || page <= 1}
+            onClick={() => go(page - 1)}
           >
-            <Maximize />
+            <ChevronLeft />
+            <span>上一页</span>
+          </button>
+          <b aria-live="polite">
+            {page} / {pages}
+          </b>
+          <button
+            aria-label="下一页"
+            title="下一页 →"
+            disabled={loading || page >= pages}
+            onClick={() => go(page + 1)}
+          >
+            <span>下一页</span>
+            <ChevronRight />
           </button>
         </div>
-      </div>
-      {kind === "video" && !loaded && !error && <small>正在载入视频…</small>}
-      {error && <div className="danger">{error}</div>}
-      {kind === "office" && (
-        <small>
-          静态预览不保留演示动画、嵌入音视频与交互效果。请按授权查看原件。
-        </small>
-      )}
-      {doc && (
-        <div className="paper">
-          <canvas ref={canvas} style={{ width: zoom * 100 + "%" }} />
+        <form
+          className="row page-jump"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const form = e.currentTarget;
+            current.seek?.(Number(new FormData(form).get("page")));
+            form.reset();
+          }}
+        >
+          <input
+            name="page"
+            inputMode="numeric"
+            type="number"
+            placeholder="页码"
+            aria-label="跳转页码"
+            min={1}
+            max={pages}
+            required
+          />
+          <button disabled={loading}>跳转</button>
+        </form>
+        <div className="row page-zoom">
+          <button
+            className="icon"
+            aria-label="缩小"
+            disabled={zoom <= 0.5}
+            onClick={() => scale(zoom - 0.25)}
+          >
+            <ZoomOut />
+          </button>
+          <button
+            className="zoom-value"
+            aria-label="适应宽度"
+            title="适应宽度"
+            onClick={() => scale(1)}
+          >
+            {zoom * 100}%
+          </button>
+          <button
+            className="icon"
+            aria-label="放大"
+            disabled={zoom >= 3}
+            onClick={() => scale(zoom + 0.25)}
+          >
+            <ZoomIn />
+          </button>
         </div>
-      )}
-      {kind === "video" && (
-        <video
-          playsInline
-          controls={loaded}
-          ref={media}
-          poster={base + "cover.jpg"}
+        {actions}
+      </div>
+      <div className="paper" ref={stage} aria-busy={loading}>
+        {loading && <span role="status">正在读取第 {page} 页…</span>}
+        <canvas
+          aria-label={"第 " + page + " 页"}
+          ref={canvas}
+          style={{
+            width: zoom * 100 + "%",
+            visibility: loading ? "hidden" : "visible",
+          }}
         />
-      )}
-      {kind === "audio" && <audio controls ref={media} />}
-      {kind === "text" && <pre>{text}</pre>}
-      {kind === "image" && <img src={base + "image.png"} alt="图片课件" />}
-      {kind === "archive" && <small>压缩附件仅可在授权后下载原件。</small>}
-    </div>
+      </div>
+    </>
   );
 }
