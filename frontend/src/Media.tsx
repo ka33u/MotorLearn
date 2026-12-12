@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Captions, RotateCcw, RotateCw } from "lucide-react";
 import { notify } from "./ui";
+import { Watermark } from "./Watermark";
 import type { ViewProps } from "./Viewer";
 
 function clock(seconds: number) {
@@ -57,7 +58,11 @@ export function Media({ data, current, actions, err }: ViewProps) {
     video = kind === "video",
     caption = info.captions;
   const ref = useRef<HTMLVideoElement & HTMLAudioElement>(null);
-  const [height, quality] = useState(info.heights?.at(-1));
+  const [height, quality] = useState<number>(
+    info.adaptive ? 0 : info.heights?.at(-1),
+  );
+  const [adaptiveHeight, auto] = useState(0);
+  const [network, status] = useState("");
   const [loaded, setLoaded] = useState(false);
   const [rate, speed] = useState(1);
   const [cues, list] = useState<Cue[]>([]);
@@ -73,6 +78,13 @@ export function Media({ data, current, actions, err }: ViewProps) {
     let closed = false,
       started = false,
       destroy = () => {};
+    let buffering = 0;
+    function clearWaiting() {
+      window.clearTimeout(buffering);
+      status("");
+    }
+    clearWaiting();
+    auto(0);
     setLoaded(false);
     current.ready = false;
     current.playing = false;
@@ -121,6 +133,7 @@ export function Media({ data, current, actions, err }: ViewProps) {
       }
     };
     el.onplaying = () => {
+      clearWaiting();
       if (started && !current.playing) {
         sync();
         current.playing = true;
@@ -128,9 +141,14 @@ export function Media({ data, current, actions, err }: ViewProps) {
       }
     };
     el.onwaiting = () => {
+      window.clearTimeout(buffering);
+      buffering = window.setTimeout(() => {
+        if (!closed && !el.paused) status("正在缓冲…");
+      }, 750);
       current.playing = false;
     };
     el.onpause = el.onended = () => {
+      clearWaiting();
       if (started && !el.seeking) {
         sync();
         current.playing = false;
@@ -143,21 +161,34 @@ export function Media({ data, current, actions, err }: ViewProps) {
         el.src = base + "audio.m4a";
         return;
       }
-      const url = base + height + ".m3u8";
-      if (el.canPlayType("application/vnd.apple.mpegurl")) {
-        el.src = url;
-        return;
-      }
+      const url = base + (height || "master") + ".m3u8";
+      // Some Chrome builds advertise native HLS but abort on a single transient
+      // fragment error. Prefer the bounded hls.js retry policy where MSE works.
       const Hls = (await import("hls.js")).default;
       if (closed) return;
       if (!Hls.isSupported()) {
-        fail();
+        if (el.canPlayType("application/vnd.apple.mpegurl")) el.src = url;
+        else fail();
         return;
       }
-      const hls = new Hls({ startPosition: saved.current.time });
+      const hls = new Hls({
+        startPosition: saved.current.time,
+        startLevel: 0,
+        backBufferLength: 30,
+        maxBufferLength: 20,
+      });
+      hls.on(Hls.Events.LEVEL_SWITCHED, (_, event) => {
+        if (!closed && height === 0) auto(hls.levels[event.level]?.height || 0);
+      });
+      hls.on(Hls.Events.FRAG_BUFFERED, () => {
+        if (!closed && el.readyState >= 3) clearWaiting();
+      });
       destroy = () => hls.destroy();
       hls.on(Hls.Events.ERROR, (_, error) => {
+        if (closed) return;
         if (error.fatal) fail();
+        else if (error.type === Hls.ErrorTypes.NETWORK_ERROR)
+          status("网络不稳定，正在重试…");
       });
       hls.loadSource(url);
       hls.attachMedia(el);
@@ -169,6 +200,7 @@ export function Media({ data, current, actions, err }: ViewProps) {
         saved.current.resume = !el.paused && !el.ended;
       }
       closed = true;
+      window.clearTimeout(buffering);
       el.onloadedmetadata =
         el.onpause =
         el.onplaying =
@@ -231,6 +263,20 @@ export function Media({ data, current, actions, err }: ViewProps) {
     <>
       <div className="row between reader-toolbar">
         <div className="row">
+          {video && info.adaptive && (
+            <button
+              aria-label="自动清晰度"
+              aria-pressed={height === 0}
+              className={height === 0 ? "active" : ""}
+              disabled={!loaded}
+              onClick={() => quality(0)}
+            >
+              自动
+              {!height && adaptiveHeight > 0
+                ? " · " + adaptiveHeight + "P"
+                : ""}
+            </button>
+          )}
           {video &&
             info.heights.map((h: number) => (
               <button
@@ -267,26 +313,29 @@ export function Media({ data, current, actions, err }: ViewProps) {
         {actions}
       </div>
       {video ? (
-        <video
-          playsInline
-          controls={loaded}
-          ref={ref}
-          poster={base + "cover.jpg"}
-        >
-          {caption && (
-            <track
-              kind="captions"
-              label={caption.label}
-              srcLang={caption.lang}
-              src={base + "captions.vtt"}
-              default
-            />
-          )}
-        </video>
+        <Watermark mark={data.watermark}>
+          <video
+            playsInline
+            controls={loaded}
+            ref={ref}
+            poster={base + "cover.jpg"}
+          >
+            {caption && (
+              <track
+                kind="captions"
+                label={caption.label}
+                srcLang={caption.lang}
+                src={base + "captions.vtt"}
+                default
+              />
+            )}
+          </video>
+        </Watermark>
       ) : (
         <audio ref={ref} controls />
       )}
-      {!loaded && (
+      {network && <small role="status">{network}</small>}
+      {!loaded && !network && (
         <small role="status">正在加载{video ? "视频" : "音频"}…</small>
       )}
       <div className="row media-seek">

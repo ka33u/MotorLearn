@@ -1,0 +1,49 @@
+.slide-controls,
+.slide-buttons {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.slide-controls {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--soft);
+  color: var(--blue);
+  font-variant-numeric: tabular-nums;
+}
+.slide-controls button {
+  min-height: 36px;
+  padding: 5px 9px;
+  gap: 3px;
+}
+.slide-controls small {
+  padding-inline: 4px;
+}
+.slide-buttons {
+  margin-left: auto;
+}
+.viewer .step-preview img {
+  display: block;
+  height: auto;
+  margin: auto;
+  max-height: none;
+  max-width: none;
+}
+@media (max-width: 680px) {
+  .slide-controls button {
+    min-height: 40px;
+    font-size: 13px;
+    padding: 5px 8px;
+  }
+  .slide-controls svg {
+    display: none;
+  }
+  .slide-buttons {
+    width: 100%;
+    margin: 0;
+  }
+  .slide-buttons button {
+    flex: 1;
+  }
+}

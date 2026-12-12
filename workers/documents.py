@@ -155,6 +155,33 @@ def _run(tmp, label, timeout, *args):
         raise ValueError(f"{label}失败，请检查文件是否损坏或加密")
 
 
+def _profile(folder):
+    # Use an isolated user profile for both conversions, never the operator's trusted locations.
+    profile = folder / "profile"
+    user = profile / "user"
+    user.mkdir(parents=True)
+    (user / "registrymodifications.xcu").write_text(
+        '<oor:items xmlns:oor="http://openoffice.org/2001/registry">'
+        '<item oor:path="/org.openoffice.Office.Common/Security/Scripting">'
+        '<prop oor:name="MacroSecurityLevel" oor:op="fuse"><value>3</value></prop>'
+        '<prop oor:name="DisableMacrosExecution" oor:op="fuse"><value>true</value></prop>'
+        "</item></oor:items>",
+        encoding="utf8",
+    )
+    if sys.platform == "darwin":
+        # Sandboxed headless builds may not discover CJK fonts via CoreText.
+        # Point only the temporary profile at one local fallback. Do not install or copy fonts.
+        fonts = user / "fonts"
+        fonts.mkdir()
+        for family in ("Hiragino Sans GB.ttc", "STHeiti Light.ttc", "Supplemental/Arial Unicode.ttf"):
+            source = Path("/System/Library/Fonts") / family
+            if source.is_file():
+                with suppress(OSError):
+                    (fonts / source.name).symlink_to(source)
+                    break
+    return profile.as_uri()
+
+
 def document(source, out, ext, progress):
     """Stage all work privately. The caller exposes files only after successful return."""
     if ext not in OFFICE | {"pdf"}:
@@ -173,7 +200,7 @@ def document(source, out, ext, progress):
                 "Office 转换",
                 180,
                 shutil.which("soffice") or "libreoffice",
-                "-env:UserInstallation=" + (tmp / "profile").as_uri(),
+                "-env:UserInstallation=" + _profile(tmp),
                 "--headless",
                 "--norestore",
                 "--convert-to",
@@ -217,6 +244,30 @@ def document(source, out, ext, progress):
         cover = tmp / "cover.jpg"
         if not cover.is_file() or not cover.stat().st_size:
             raise ValueError("未生成 PDF 封面，请重新导出文档")
+        if ext == "pptx" and warnings:
+            # Optional, separately staged click states can fail without discarding the full PDF.
+            from workers.slides import render_steps
+
+            progress(85)
+            try:
+                steps, skipped = render_steps(tmp, info["pages"], _run)
+                if steps:
+                    for page, count in steps.items():
+                        for index in range(count):
+                            name = f"step-{page}-{index}.png"
+                            (tmp / name).replace(out / name)
+                    info["steps"] = steps
+                    fallback = ""
+                    if skipped:
+                        numbers = "、".join(skipped[:6])
+                        suffix = "等" if len(skipped) > 6 else ""
+                        fallback = f"第 {numbers} 页{suffix}仅显示完整静态页。"
+                    info["warnings"][0] = (
+                        f"检测到动态内容。{len(steps)} 页可按原点击顺序分步演示。"
+                        f"{fallback}仅展示各步结果，其他效果和内嵌音视频请查看授权原件。"
+                    )
+            except (ValueError, OSError):
+                info["warnings"][0] = "检测到动态内容，分步预览未通过校验，已保留完整静态页。"
         progress(95)
         pdf.replace(out / pdf.name)
         cover.replace(out / cover.name)

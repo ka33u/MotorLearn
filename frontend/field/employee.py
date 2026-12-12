@@ -20,10 +20,14 @@ def main():
     parser.add_argument("--client", type=Path, default=BASE / "frontend/dist")
     parser.add_argument("--server", type=Path, default=BASE)
     parser.add_argument("--screens", type=Path)
-    parser.add_argument("--reader", action="store_true", help="运行播放器测试 reader.mjs")
+    suites = parser.add_mutually_exclusive_group()
+    for name in ("reader", "slides", "recognition"):
+        suites.add_argument(
+            "--" + name, dest="suite", action="store_const", const=name, help=f"运行 {name}.mjs"
+        )
     parser.add_argument("--baseline", action="store_true")
     args = parser.parse_args()
-    suite = "reader" if args.reader else "employee"
+    suite = args.suite or "employee"
     args.screens = args.screens or BASE / ".local/field" / suite
     assert (args.client / "index.html").is_file()
     args.screens.mkdir(parents=True, exist_ok=True)
@@ -48,7 +52,9 @@ def main():
             SCREEN_DIR=str(args.screens.resolve()),
             BASELINE=str(int(args.baseline)),
             SCAN_HOST="",
-            HLS_HEIGHTS="360,480" if args.reader else "360",
+            HLS_HEIGHTS="360,480" if suite == "reader" else "360",
+            OCR_ENGINE=os.environ.get("OCR_ENGINE", "off") if suite == "recognition" else "off",
+            WHISPER_MODEL=os.environ.get("WHISPER_MODEL", "") if suite == "recognition" else "",
             PYTHONPATH=str(args.server.resolve()),
         )
         for cmd in [["alembic", "upgrade", "head"], ["backend.seed"]]:

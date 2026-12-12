@@ -202,7 +202,7 @@ def _check_playlist(out, height, duration):
         or len(parts) != len(times)
         or lines[0] != "#EXTM3U"
         or lines[-1] != "#EXT-X-ENDLIST"
-        or any(t <= 0 for t in times)
+        or any(t <= 0 or not math.isfinite(t) for t in times)
         or _shorter_than_expected(sum(times), duration)
         or any(
             name != f"{height}-{index:05d}.ts"
@@ -212,6 +212,35 @@ def _check_playlist(out, height, duration):
         )
     ):
         raise ValueError(error)
+
+    sizes = [(out / name).stat().st_size for name in parts]
+    peak = max(math.ceil(8 * size / seconds) for size, seconds in zip(sizes, times, strict=True))
+    average = math.ceil(8 * sum(sizes) / sum(times))
+    return peak, average, times
+
+
+def _master(out, info, duration):
+    # Use measured MPEG-TS rates. A fixed bitrate table does not describe CRF output.
+    reference = None
+    streams = ["#EXTM3U", "#EXT-X-VERSION:6", "#EXT-X-INDEPENDENT-SEGMENTS"]
+    for height in info["heights"]:
+        peak, average, times = _check_playlist(out, height, duration)
+        if reference is None:
+            reference = times
+        elif len(times) != len(reference) or any(
+            abs(a - b) > 0.1 for a, b in zip(times, reference, strict=True)
+        ):
+            raise ValueError("多档视频分片未对齐，请检查源视频时间轴")
+        width = max(2, 2 * math.floor(info["width"] * height / info["height"] / 2 + 0.5))
+        streams.extend(
+            [
+                f"#EXT-X-STREAM-INF:BANDWIDTH={peak},AVERAGE-BANDWIDTH={average},RESOLUTION={width}x{height}",
+                f"{height}.m3u8",
+            ]
+        )
+    info["adaptive"] = len(info["heights"]) > 1
+    if info["adaptive"]:
+        (out / "master.m3u8").write_text("\n".join(streams) + "\n", encoding="ascii")
 
 
 def audiovisual(source, out, kind, progress):
@@ -285,7 +314,6 @@ def audiovisual(source, out, kind, progress):
                 ]
             )
         _encode(args, duration, progress, 3600)
-        for height in heights:
-            _check_playlist(out, height, duration)
+        _master(out, info, duration)
     progress(98)
     return info, ""

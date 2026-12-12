@@ -154,3 +154,64 @@
 .reader-toolbar .page-jump {
   flex-wrap: nowrap;
 }
+
+.protected-preview {
+  position: relative;
+  isolation: isolate;
+  min-width: 0;
+}
+.protected-preview video,
+.protected-preview img {
+  display: block;
+}
+.preview-mark {
+  pointer-events: none;
+  user-select: none;
+  position: absolute;
+  z-index: 4;
+  inset-inline-end: 3%;
+  top: 7%;
+  font-size: clamp(10px, 1vw, 12px);
+  color: rgba(24, 46, 80, 0.52);
+  text-shadow: 0 0 2px white;
+  background: rgba(255, 255, 255, 0.48);
+  padding: 2px 6px;
+  border-radius: 3px;
+  white-space: nowrap;
+  letter-spacing: 0.4px;
+  font-variant-numeric: tabular-nums;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .preview-mark {
+    animation: mark-position 70s steps(1) infinite;
+  }
+  @keyframes mark-position {
+    0% {
+      top: 7%;
+      right: 3%;
+    }
+    25% {
+      top: 58%;
+      right: 6%;
+    }
+    50% {
+      top: 15%;
+      right: 43%;
+    }
+    75% {
+      top: 60%;
+      right: 38%;
+    }
+  }
+}
+@media (max-width: 480px) {
+  .viewer .reader-toolbar {
+    gap: 8px;
+  }
+  .reader-toolbar .row:has([aria-label="自动清晰度"]) {
+    gap: 5px;
+  }
+  .reader-toolbar .row:has([aria-label="自动清晰度"]) label {
+    margin-inline-start: auto;
+  }
+}

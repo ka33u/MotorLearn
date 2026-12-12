@@ -138,7 +138,7 @@ export function Resources() {
       >
         <input
           style={{ width: "min(72%,420px)" }}
-          placeholder="搜索标题、标签、文档正文或字幕"
+          placeholder="搜索标签、文档、图片文字或字幕"
           value={text}
           onChange={(e) => set(e.target.value)}
         />
@@ -170,9 +170,19 @@ export function Resources() {
                 {r.info.captions && (
                   <small>
                     {r.info.captions.label} · {r.info.captions.count} 条字幕
+                    {r.info.captions.source === "whisper" &&
+                      (r.info.captions.reviewed
+                        ? " · 已校对"
+                        : " · 自动识别待校对")}
                   </small>
                 )}
                 {r.info.pages > 1 && <small>{r.info.pages} 页</small>}
+                {r.info.ocr && <small>文字识别 · {r.info.ocr.pages} 页</small>}
+                {!!r.info.steps && Object.keys(r.info.steps).length > 0 && (
+                  <small>
+                    分步演示 · {Object.keys(r.info.steps).length} 页
+                  </small>
+                )}
                 {r.info.warnings?.length > 0 && (
                   <details>
                     <summary>预览说明</summary>
@@ -197,6 +207,24 @@ export function Resources() {
                     {r.info.captions ? "替换字幕" : "添加字幕"}
                   </button>
                 )}
+                {r.info.captions && !r.approved && (
+                  <button
+                    onClick={async () => {
+                      try {
+                        const access = await api("access/" + r.id);
+                        const response = await fetch(
+                          access.base + "captions.vtt",
+                        );
+                        if (!response.ok) throw Error("字幕读取失败");
+                        setCaption({ ...r, draft: await response.text() });
+                      } catch (e: any) {
+                        notify(e.message, true);
+                      }
+                    }}
+                  >
+                    编辑字幕
+                  </button>
+                )}
                 {r.state === "failed" && (
                   <button
                     onClick={() =>
@@ -211,6 +239,12 @@ export function Resources() {
                   !r.approved &&
                   r.state === "ready" && (
                     <button
+                      disabled={r.info.captions?.reviewed === false}
+                      title={
+                        r.info.captions?.reviewed === false
+                          ? "请先预览并校对自动字幕"
+                          : undefined
+                      }
                       onClick={() =>
                         confirm("确认通过该课件版本？") &&
                         run(() => api("versions/" + r.id + "/approve", {}))
@@ -245,10 +279,14 @@ export function Resources() {
           <Editor
             label="保存字幕"
             save={async (v) => {
-              if (v.file.size > 1024 * 1024) throw Error("字幕不能超过 1 MiB");
+              const file =
+                caption.draft !== undefined
+                  ? new Blob([v.body], { type: "text/vtt" })
+                  : v.file;
+              if (file.size > 1024 * 1024) throw Error("字幕不能超过 1 MiB");
               await api(
                 "captions/" + caption.id + "?lang=" + v.lang,
-                v.file,
+                file,
                 "PUT",
               );
               setCaption(undefined);
@@ -271,10 +309,31 @@ export function Resources() {
                 <option value="de">Deutsch</option>
               </select>
             </label>
-            <label>
-              WebVTT 字幕文件
-              <input type="file" accept=".vtt,text/vtt" name="file" required />
-            </label>
+            {caption.draft !== undefined ? (
+              <label>
+                校对字幕与时间码
+                <textarea
+                  name="body"
+                  required
+                  defaultValue={caption.draft}
+                  rows={14}
+                  style={{ minHeight: 280, fontFamily: "monospace" }}
+                />
+                <small>
+                  校对后保存将替换当前字幕，仍需审核视频后才能发布。
+                </small>
+              </label>
+            ) : (
+              <label>
+                WebVTT 字幕文件
+                <input
+                  type="file"
+                  accept=".vtt,text/vtt"
+                  name="file"
+                  required
+                />
+              </label>
+            )}
             <small>
               支持一条 UTF-8 纯文本字幕轨，最大 1
               MiB。随视频一起审核，通过后锁定。
@@ -285,6 +344,34 @@ export function Resources() {
       {preview && (
         <Dialog close={() => view(undefined)} title={preview.filename}>
           <Viewer id={preview.id} />
+          {preview.info.captions?.reviewed === false && (
+            <div className="row between">
+              <small>
+                自动字幕可能存在误识别，请对照音频检查专有名词与时间码。
+              </small>
+              {me.permissions.includes("review") && (
+                <button
+                  className="primary"
+                  onClick={async () => {
+                    if (
+                      confirm("已核对这份自动字幕与视频内容？") &&
+                      (await run(
+                        () =>
+                          api(
+                            "versions/" + preview.id + "/confirm-captions",
+                            {},
+                          ),
+                        "已确认字幕，可继续审核视频",
+                      ))
+                    )
+                      view(undefined);
+                  }}
+                >
+                  确认已校对字幕
+                </button>
+              )}
+            </div>
+          )}
         </Dialog>
       )}
       {edit && (

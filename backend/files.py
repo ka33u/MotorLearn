@@ -264,13 +264,32 @@ def assets(s: DB, u: Actor, q: str = ""):
 def process(s: DB, u: Actor, vid: int, action: str):
     v = get(s, FileVersion, vid, True)
     job = s.scalar(select(Job).filter_by(version=vid))
-    if action == "retry":
+    if action == "confirm-captions":
+        allow(u, "review")
+        track = v.info.get("captions", {})
+        require(
+            v.kind == "video"
+            and not v.approved
+            and job.status == "ready"
+            and track.get("source") == "whisper"
+            and track.get("reviewed") is False,
+            "没有待校对的自动字幕",
+            409,
+        )
+        v.info = {**v.info, "captions": {**track, "reviewed": True}}
+        add(s, Review, actor=u.id, entity="file", ref=vid, decision="confirm-captions")
+    elif action == "retry":
         allow(u, "teach", "review")
         require(can_read(s, u, v) and job.status == "failed", "只能重试失败任务", 409)
         job.status, job.error, job.progress = "queued", "", 0
     else:
         allow(u, "review")
         require(action == "approve" and job.status == "ready", "尚未完成转换", 409)
+        require(
+            v.info.get("captions", {}).get("reviewed") is not False,
+            "请先校对并确认自动字幕，或替换为人工字幕",
+            409,
+        )
         v.approved = True
         add(s, Review, actor=u.id, entity="file", ref=vid, decision=action)
     audit(s, u, "课件 " + action, vid)
@@ -325,10 +344,13 @@ def access(s: DB, u: Actor, vid: int):
     expiry = int(time.time()) + 900
     asset = get(s, Asset, v.asset)
     preview = output(vid) / "preview.pdf"
+    mark = hmac.digest(key, f"{u.id}/{vid}/{expiry}".encode(), "sha256").hex()[:10].upper()
+    audit(s, u, "课件预览", f"{vid} · {mark}")
     return {
         "base": f"/api/media/{vid}/{expiry}/{sign(u, vid, expiry)}/",
         "info": v.info,
         "kind": v.kind,
+        "watermark": f"内部学习 · {mark}",
         "preview_size": preview.stat().st_size if preview.is_file() else None,
         "download": asset.downloadable or asset.owner == u.id or "review" in u.perms,
     }
@@ -342,6 +364,15 @@ def media(s: DB, u: Actor, vid: int, expiry: int, signature: str, filename: str)
     v = get(s, FileVersion, vid)
     require(can_read(s, u, v))
     require(s.scalar(select(Job.status).filter_by(version=vid)) == "ready")
+    step = re.fullmatch(r"step-([1-9][0-9]{0,3})-(0|[1-9][0-9]?)\.png", filename)
+    if step:
+        require(
+            v.kind == "office" and int(step[2]) < v.info.get("steps", {}).get(step[1], 0),
+            "没有该演示步骤",
+            404,
+        )
+    if filename == "master.m3u8":
+        require(v.kind == "video" and v.info.get("adaptive"), "没有自适应清单", 404)
     if filename == "motion.webp":
         require(v.kind == "image" and v.info.get("animated"), "没有动态预览", 404)
     if filename == "captions.vtt":
@@ -353,7 +384,9 @@ def media(s: DB, u: Actor, vid: int, expiry: int, signature: str, filename: str)
         audit(s, u, "下载原件", vid)
         return FileResponse(raw(v.digest), filename=v.filename, media_type="application/octet-stream")
     require(
-        re.fullmatch(
+        step
+        or filename == "master.m3u8"
+        or re.fullmatch(
             r"(preview\.pdf|audio\.m4a|image\.png|motion\.webp|cover\.jpg|content\.txt|\d+\.m3u8|\d+-\d+\.ts)",
             filename,
         ),

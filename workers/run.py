@@ -17,6 +17,7 @@ from backend.models import FileVersion, Job
 from workers.documents import document
 from workers.media import audiovisual
 from workers.media import ffmpeg as ffmpeg
+from workers.recognition import enhance
 from workers.resources import image_preview, text_preview
 
 
@@ -62,11 +63,11 @@ def convert(v, progress):
         if ext in ("ppt", "doc", "xls") and not header.startswith(bytes.fromhex("d0cf11e0a1b11ae1")):
             raise ValueError("Office 文件头错误")
     if v.kind in ("office", "pdf"):
-        return document(source, out, ext, progress)
+        return enhance(v.kind, source, out, document(source, out, ext, progress), progress)
     if v.kind == "text":
         return text_preview(source, out)
     if v.kind == "image":
-        return image_preview(source, out)
+        return enhance(v.kind, source, out, image_preview(source, out), progress)
     if v.kind in ("audio", "video"):
         containers = (b"RIFF", b"ID3", b"FLV", bytes.fromhex("1a45dfa3"), bytes.fromhex("3026b275"))
         if not (
@@ -75,7 +76,8 @@ def convert(v, progress):
             or (len(header) > 2 and header[0] == 255 and header[1] & 224 == 224)
         ):
             raise ValueError("未识别媒体容器")
-        return audiovisual(source, out, v.kind, progress)
+        result = audiovisual(source, out, v.kind, progress)
+        return enhance(v.kind, source, out, result, progress)
     if v.kind == "archive" and ext == "zip":
         return {"pages": 1}, ""
     raise ValueError("不支持的文件类型")
@@ -106,7 +108,7 @@ def once():
             j = s.get(Job, job.id, with_for_update=True)
             if j.attempts != job.attempts:
                 return
-            j.progress, j.updated = progress, time.time()
+            j.progress, j.updated = max(j.progress, progress) if progress else 0, time.time()
             if "result" in kw:
                 v = s.get(FileVersion, j.version)
                 v.info, v.content = kw["result"]

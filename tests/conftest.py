@@ -13,6 +13,8 @@ os.environ.update(
     BOOTSTRAP_PASSWORD=secrets.token_hex(12),
     COOKIE_SECURE="false",
     SCAN_HOST="",
+    OCR_ENGINE="off",
+    WHISPER_MODEL="",
 )
 from fastapi.testclient import TestClient
 

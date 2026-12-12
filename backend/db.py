@@ -1,7 +1,10 @@
 import os
 from pathlib import Path
 
+from anyio import CapacityLimiter
+from anyio.lowlevel import RunVar
 from dotenv import load_dotenv
+from fastapi.concurrency import contextmanager_in_threadpool
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 
@@ -21,8 +24,18 @@ if engine.dialect.name == "sqlite":
 Session = sessionmaker(engine, expire_on_commit=False)
 
 
-def db():
-    with Session.begin() as s:
+# The default QueuePool has five connections and ten overflow slots. Await
+# admission before dispatching sync dependencies, leaving capacity for probes.
+# Otherwise waiting checkouts can occupy all threads needed by active requests.
+_admission: RunVar[CapacityLimiter] = RunVar("motorlearn-db-admission")
+
+
+async def db():
+    limiter = _admission.get(None)
+    if limiter is None:
+        limiter = CapacityLimiter(12)
+        _admission.set(limiter)
+    async with limiter, contextmanager_in_threadpool(Session.begin()) as s:
         yield s
 
 

@@ -10,6 +10,8 @@ import {
 import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
 import worker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { api, notify, type Row } from "./ui";
+import { SlidePlayer } from "./SlidePlayer";
+import { Watermark } from "./Watermark";
 import { Media } from "./Media";
 import "./reader.css";
 
@@ -169,16 +171,22 @@ export function Viewer({ id, start = 0, cursor }: Props) {
             )}
             {actions}
           </div>
-          {kind === "text" && <pre>{text}</pre>}
+          {kind === "text" && (
+            <Watermark mark={data.watermark}>
+              <pre>{text}</pre>
+            </Watermark>
+          )}
           {kind === "image" && (
-            <img
-              src={
-                base + (info.animated && moving ? "motion.webp" : "image.png")
-              }
-              alt="图片课件"
-              onLoad={() => ready(current, 1)}
-              onError={() => err("图片加载失败")}
-            />
+            <Watermark mark={data.watermark}>
+              <img
+                src={
+                  base + (info.animated && moving ? "motion.webp" : "image.png")
+                }
+                alt="图片课件"
+                onLoad={() => ready(current, 1)}
+                onError={() => err("图片加载失败")}
+              />
+            </Watermark>
           )}
           {kind === "archive" && <small>压缩附件仅可在授权后下载原件。</small>}
         </>
@@ -375,17 +383,29 @@ function Paper({ data, current, actions, err }: ViewProps) {
         </div>
         {actions}
       </div>
-      <div className="paper" ref={stage} aria-busy={loading}>
-        {loading && <span role="status">正在读取第 {page} 页…</span>}
-        <canvas
-          aria-label={"第 " + page + " 页"}
-          ref={canvas}
-          style={{
-            width: zoom * 100 + "%",
-            visibility: loading ? "hidden" : "visible",
-          }}
-        />
-      </div>
+      <SlidePlayer
+        mark={data.watermark}
+        key={page}
+        base={data.base}
+        page={page}
+        steps={data.info.steps?.[page] || 0}
+        zoom={zoom}
+        loading={loading}
+      >
+        <Watermark mark={data.watermark}>
+          <div className="paper" ref={stage} aria-busy={loading}>
+            {loading && <span role="status">正在读取第 {page} 页…</span>}
+            <canvas
+              aria-label={"第 " + page + " 页"}
+              ref={canvas}
+              style={{
+                width: zoom * 100 + "%",
+                visibility: loading ? "hidden" : "visible",
+              }}
+            />
+          </div>
+        </Watermark>
+      </SlidePlayer>
     </>
   );
 }

@@ -90,6 +90,8 @@ def main(tmp):
         BASE_URL="http://127.0.0.1:" + port,
         SAMPLES=str(tmp / "samples"),
         SCAN_HOST="",
+        OCR_ENGINE="off",
+        WHISPER_MODEL="",
     )
     subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"], env=env, check=True)
     subprocess.run([sys.executable, "-m", "backend.seed"], env=env, check=True)

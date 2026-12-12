@@ -22,3 +22,8 @@ GET /excel/employees 下载员工模板，GET /excel/questions 下载题库模�
 ## 学习位置与阅读覆盖
 
 `GET /learning` 中已有进度的单元，以及 `POST /units/{id}/heartbeat` 的成功或重复响应，均含 position、seconds、updated、done、percent。文档额外含 read_pages 和 next_unread，页码从 1 开始，全部读过后 next_unread 为空。音视频的 position 单位为秒，percent 按合并后的区间计算。跳转用 start 重新定位，不补计跳过的时长。重试需沿用原 nonce。
+
+## 0.3 预览扩展
+
+访问授权额外返回 watermark。审计中的「课件预览」记录版本和短码，不应把短码作为凭证。签名路径下，只有 info.adaptive 为真时才提供 master.m3u8。info.steps 按页码字符串列出可用分步图片数量，step-页码-序号.png 的页码从 1 开始，序号从 0 开始。
+自动字幕的 info.captions.source 为 whisper。reviewed 为 false 时审批返回 409。审核员使用 POST /versions/{vid}/confirm-captions 确认已校对，或编辑并以人工字幕替换。审批后不可替换。
