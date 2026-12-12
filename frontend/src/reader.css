@@ -215,3 +215,292 @@
     margin-inline-start: auto;
   }
 }
+
+/* Document tools and the filmstrip share the available reading width. */
+.document-tools .page-tools button[aria-expanded="true"],
+.document-tools .page-tools button[aria-pressed="true"],
+.reader-thumbs button[aria-current] {
+  color: var(--blue);
+  border-color: currentColor;
+  background: var(--soft);
+}
+.reader-screen,
+.pdf-sheet,
+.reader-thumb {
+  position: relative;
+  min-width: 0;
+}
+.reader-screen {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.pdf-sheet {
+  margin: auto;
+  flex: none;
+}
+.pdf-sheet canvas {
+  width: 100%;
+  height: auto;
+}
+.reader-screen.laser-active .paper {
+  cursor: none;
+  touch-action: none;
+}
+.laser-dot {
+  position: absolute;
+  pointer-events: none;
+  z-index: 8;
+  left: -6px;
+  top: -6px;
+  width: 12px;
+  height: 12px;
+  background: #f42838;
+  border: 2px solid white;
+  box-shadow:
+    0 0 0 1px #952331,
+    0 0 12px 3px #fc334b88;
+  border-radius: 50%;
+}
+.reader-strip,
+.reader-find {
+  min-width: 0;
+  background: var(--bg);
+  padding: 5px 10px 10px;
+  border-radius: 9px;
+}
+.reader-strip .icon,
+.reader-find .icon {
+  min-height: 36px;
+  min-width: 36px;
+}
+.reader-thumbs {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 7px;
+}
+.reader-thumbs button {
+  padding: 3px;
+  display: grid;
+  gap: 3px;
+  grid-template-columns: minmax(0, 1fr);
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+}
+.reader-thumb {
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 4px;
+  background: #cad3e3;
+}
+.reader-thumb canvas {
+  width: 100%;
+  height: clamp(46px, 7vw, 84px);
+  object-fit: contain;
+  opacity: 0;
+}
+.reader-thumb canvas[data-ready] {
+  opacity: 1;
+}
+.reader-thumb span {
+  position: absolute;
+  right: 0;
+  bottom: 1px;
+  color: #152642aa;
+  background: #ffffff90;
+  font-size: 9px;
+  line-height: 1.2;
+  max-width: 100%;
+  overflow: hidden;
+}
+.reader-find,
+.reader-find .row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.reader-find {
+  padding: 6px 10px;
+}
+.reader-find input {
+  flex: 1 1 130px;
+  min-width: 0;
+  height: 36px;
+}
+.reader-find .row {
+  margin-left: auto;
+  gap: 1px;
+}
+.reader-find small {
+  padding-inline: 6px;
+}
+
+/* The PDF.js text runs are positioned over the rendered page, including on zoom. */
+.pdf-lookup {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  line-height: 1;
+  text-size-adjust: none;
+  -webkit-text-size-adjust: none;
+}
+.pdf-lookup > div,
+.pdf-lookup span {
+  transform-origin: 0 0;
+}
+.pdf-lookup span {
+  position: absolute;
+  color: transparent;
+  white-space: pre;
+  font-size: calc(var(--font-height, 0px) * var(--min-font-size, 1));
+  transform: rotate(var(--rotate, 0deg)) scaleX(var(--scale-x, 1))
+    scale(calc(1 / var(--min-font-size, 1)));
+}
+.pdf-lookup mark {
+  color: transparent;
+  background: #fdd43b80;
+  border-radius: 1px;
+}
+.pdf-lookup mark.match-current {
+  background: #ff9e21aa;
+  outline: 1px solid #bf5b0d;
+}
+.viewer.stack.presenting {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+}
+.presenting > small {
+  display: none;
+}
+.presenting .document-tools,
+.presenting .reader-strip,
+.presenting .reader-find {
+  flex: none;
+}
+.presenting .reader-screen {
+  flex: 1;
+  min-height: 120px;
+}
+.presenting .reader-screen > :not([hidden], .slide-controls, .laser-dot) {
+  display: grid;
+  flex: 1;
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+}
+.viewer.presenting .reader-screen .paper {
+  height: 100%;
+  min-height: 0;
+  max-height: none;
+  display: flex;
+  container-type: size;
+  --reader-fit: min(100cqw, calc(100cqh * var(--reader-ratio)));
+}
+.viewer.presenting .step-preview img {
+  flex: none;
+  align-self: center;
+}
+.viewer:has(.document-tools) {
+  container-type: inline-size;
+}
+@container (max-width:820px) {
+  .document-tools .page-tools span {
+    display: none;
+  }
+  .document-tools .page-tools button {
+    padding: 7px;
+  }
+}
+@container (max-width:680px) {
+  .document-tools .page-turn span {
+    display: none;
+  }
+  .reader-thumbs {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .document-tools .page-tools button {
+    min-width: 36px;
+  }
+}
+@container (max-width:420px) {
+  .document-tools .page-turn {
+    flex: 0 0 auto;
+    flex-wrap: nowrap;
+  }
+  .document-tools .page-turn b {
+    padding-inline: 1px;
+    white-space: nowrap;
+  }
+  .document-tools .page-tools span {
+    display: inline;
+  }
+  .document-tools .page-tools button {
+    min-height: 40px;
+    font-size: 13px;
+  }
+  .document-tools .page-tools {
+    order: 1;
+    flex: 1 0 100%;
+  }
+  .document-tools .page-tools button {
+    flex: 1;
+  }
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  .viewer.stack.presenting {
+    padding: 5px;
+    gap: 4px;
+  }
+  .presenting .document-tools .page-jump,
+  .presenting .document-tools .page-tools span,
+  .presenting .document-tools .page-turn span {
+    display: none;
+  }
+  .presenting .reader-screen {
+    gap: 4px;
+  }
+  .presenting .reader-strip {
+    max-height: 40vh;
+    overflow: auto;
+  }
+}
+/* PDF.js attaches its text measurement canvas to the document body. */
+body > canvas.hiddenCanvasElement {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  visibility: hidden;
+}
+
+/* Keep the session code on the fitted page, even with wide margins. */
+.presenting .reader-screen .protected-preview {
+  container-type: size;
+}
+.presenting .reader-screen .preview-mark {
+  --mark-x: min(45cqw, calc(45cqh * var(--reader-ratio)));
+  --mark-y: min(42cqh, calc(42cqw / var(--reader-ratio)));
+  right: calc(50% - var(--mark-x));
+  top: calc(50% - var(--mark-y));
+  animation-name: reader-mark;
+}
+@keyframes reader-mark {
+  25% {
+    top: calc(50% + 0.25 * var(--mark-y));
+    right: calc(50% - 0.8 * var(--mark-x));
+  }
+  50% {
+    top: calc(50% - 0.75 * var(--mark-y));
+    right: 46%;
+  }
+  75% {
+    top: calc(50% + 0.45 * var(--mark-y));
+    right: 44%;
+  }
+}

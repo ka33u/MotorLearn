@@ -56,6 +56,8 @@ def test_black_lead_in_and_bare_filename(tmp_path, monkeypatch):
     for height in info["heights"]:
         playlist = tmp_path / f"{height}.m3u8"
         assert playlist.read_text().count("#EXTINF:") == 2
+        _, _, times = media._check_playlist(tmp_path, height, 6)
+        assert times == pytest.approx([2, 4], abs=0.1)
         _run("-i", playlist, "-map", "0:v:0", "-map", "0:a:0", "-f", "null", "-")
 
 
@@ -134,6 +136,8 @@ def test_raw_aac_uses_playback_duration(tmp_path):
 
 
 def test_heights_and_invalid_config(monkeypatch):
+    monkeypatch.delenv("HLS_HEIGHTS", raising=False)
+    assert media._heights(1080) == [180, 360, 720, 1080]
     monkeypatch.setenv("HLS_HEIGHTS", "360, 360, 720,1080")
     assert media._heights(481) == [360, 480]
     for config in ["", "four", "0", "9999", "180,200,210,300,320,360,480"]:

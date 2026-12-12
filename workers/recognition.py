@@ -59,6 +59,7 @@ def _ocr(tmp, kind, out, info, text, engine, progress):
     pages = info.get("pages", 1)
     limit = min(MAX_OCR_PAGES, pages)
     indices = list(range(1, limit + 1))
+    numbers = list(info.get("index_page_numbers", [None] * info.get("indexed_pages", 0)))
     pdf = out / "preview.pdf"
     if text.strip() and kind != "image":
         # On hybrid documents, avoid duplicating the native text index.
@@ -110,11 +111,13 @@ def _ocr(tmp, kind, out, info, text, engine, progress):
         if line:
             text = (text + ("\n" if text else "") + line)[:TOTAL_CHARS]
             count += 1
+            numbers.append(i)
     if count:
         warnings = [w for w in warnings if not w.startswith("未提取到可检索文字")]
         info = {
             **info,
             "ocr": {"engine": engine, "pages": count},
+            "index_page_numbers": numbers,
             "indexed_pages": min(pages, info.get("indexed_pages", 0) + count),
         }
     if incomplete:

@@ -103,7 +103,7 @@ def main():
         SCAN_HOST="",
         OCR_ENGINE="off",
         WHISPER_MODEL="",
-        HLS_HEIGHTS="360,720,1080",
+        HLS_HEIGHTS="180,360,720,1080",
     )
     if args.recognize:
         from scripts.setup_recognition import LOCAL, MODEL, verify

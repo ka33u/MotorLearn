@@ -1,6 +1,9 @@
 """PPTX click grouping, static fallback and protected step snapshots."""
 
+import hashlib
+import os
 from io import BytesIO
+from pathlib import Path
 from zipfile import ZipFile
 
 import pytest
@@ -24,6 +27,66 @@ def _sample():
 def _slide():
     with ZipFile(BytesIO(_sample())) as z:
         return fromstring(z.read("ppt/slides/slide1.xml"))
+
+
+def _with_equation_previews():
+    # XML placeholders only. No OLE binary or active content is needed.
+    slide = _slide()
+    tree = slide.find(".//{*}spTree")
+    child = slides.ET.SubElement
+    for n in ("21", "22"):
+        frame = child(tree, slides.P + "graphicFrame")
+        child(child(frame, slides.P + "nvGraphicFramePr"), slides.P + "cNvPr", id=n)
+        data = child(
+            child(frame, slides.A + "graphic"),
+            slides.A + "graphicData",
+            uri="http://schemas.openxmlformats.org/presentationml/2006/ole",
+        )
+        fallback = child(child(data, slides.MC + "AlternateContent"), slides.MC + "Fallback")
+        equation = child(fallback, slides.P + "oleObj", progId="Equation.3")
+        child(equation, slides.P + "embed")
+        picture = child(equation, slides.P + "pic")
+        child(child(picture, slides.P + "nvPicPr"), slides.P + "cNvPr", id="0")
+        child(child(picture, slides.P + "blipFill"), slides.A + "blip", {slides.R + "embed": "rId" + n})
+    return slide
+
+
+def test_unreferenced_equation_previews_survive_every_click():
+    slide = _with_equation_previews()
+    groups = slides._groups(slide)
+    assert groups == [["3", "4"], ["5"]]
+    for frame in slides._frames(slide, groups):
+        root = fromstring(frame)
+        assert [pic.get(slides.R + "embed") for pic in root.iter(slides.A + "blip")] == [
+            "rId21",
+            "rId22",
+        ]
+        assert len(root.findall(".//{*}cNvPr[@id='0']")) == 2
+
+
+@pytest.mark.parametrize(
+    "kind", ["shape", "group", "target", "build", "connector", "ambiguous", "other"]
+)
+def test_ambiguous_or_referenced_shape_ids_stay_static(kind):
+    slide = _with_equation_previews()
+    tree = slide.find(".//{*}spTree")
+    child = slides.ET.SubElement
+    if kind == "shape":
+        tree.find(".//{*}cNvPr[@id='2']").set("id", "0")
+    elif kind == "group":
+        group = child(tree, slides.P + "grpSp")
+        child(child(group, slides.P + "nvGrpSpPr"), slides.P + "cNvPr", id="0")
+    elif kind == "target":
+        slide.find(".//{*}spTgt").set("spid", "0")
+    elif kind == "build":
+        child(child(slide.find(slides.P + "timing"), slides.P + "bldLst"), slides.P + "bldP", spid="0")
+    elif kind == "connector":
+        child(tree, slides.A + "stCxn", id="0")
+    elif kind == "ambiguous":
+        tree.find(".//{*}cNvPr[@id='21']").set("id", "3")
+    else:
+        tree.find(".//{*}oleObj").set("progId", "Unrecognized")
+    assert slides._groups(slide) == []
 
 
 def test_order_and_click_groups():
@@ -162,3 +225,26 @@ def test_signed_step_images(admin):
             assert frame.getpixel((120, 655)) == white
     for name in ["step-1-2.png", "step-2-0.png", "step-01-0.png", "builds.pptx", "builds.pdf"]:
         assert admin.get(url + name).status_code == 404
+
+
+# Optional local fixture. CI never downloads third-party materials.
+if directory := os.getenv("MOTORLEARN_DOC_FIXTURES"):
+
+    def test_mit_slide_twelve_preserves_equation_frames():
+        raw = (Path(directory) / "doc-mit-magnetic.pptx").read_bytes()
+        assert (
+            hashlib.sha256(raw).hexdigest()
+            == "ecfb7aa460340ef7ca841afa3d0a4751a52ffe81c9b9587e41a932c54e76812d"
+        )
+        with ZipFile(BytesIO(raw)) as package:
+            slide = slides._xml(package, "ppt/slides/slide12.xml")
+        groups = slides._groups(slide)
+        assert groups == [["23564"], ["23565"]]
+
+        def equations(root):
+            return [slides.ET.tostring(node) for node in root.iter(slides.P + "graphicFrame")]
+
+        originals = equations(slide)
+        assert len(originals) == 2
+        for frame in slides._frames(slide, groups):
+            assert equations(fromstring(frame)) == originals

@@ -1,13 +1,27 @@
-import { useEffect, useState, useRef, type RefObject } from "react";
+import {
+  useEffect,
+  useState,
+  useRef,
+  type RefObject,
+  type CSSProperties,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import {
   Maximize,
+  Minimize,
+  GalleryHorizontal,
+  Search,
+  X,
+  Crosshair,
+  ChevronUp,
+  ChevronDown,
   Download,
   ZoomIn,
   ZoomOut,
   ChevronLeft,
   ChevronRight,
 } from "lucide-react";
-import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
+import type { PDFDocumentProxy, RenderTask, TextLayer } from "pdfjs-dist";
 import worker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { api, notify, type Row } from "./ui";
 import { SlidePlayer } from "./SlidePlayer";
@@ -22,13 +36,18 @@ export type Cursor = {
   seek?: (page: number) => void;
   signal?: (event: "ready" | "seek" | "pause" | "play") => void;
 };
-type Props = { id: number; start?: number; cursor?: RefObject<Cursor> };
+type Props = {
+  id: number;
+  find?: string;
+  start?: number;
+  cursor?: RefObject<Cursor>;
+};
 export function ready(cursor: Cursor, pos: number) {
   cursor.position = pos;
   cursor.ready = true;
   cursor.signal?.("ready");
 }
-export function Viewer({ id, start = 0, cursor }: Props) {
+export function Viewer({ id, start = 0, cursor, find }: Props) {
   const fallback = useRef<Cursor>({
     position: start,
     ready: false,
@@ -36,6 +55,14 @@ export function Viewer({ id, start = 0, cursor }: Props) {
   });
   const current = (cursor ?? fallback).current;
   const box = useRef<HTMLDivElement>(null);
+  const [fullscreen, present] = useState(false);
+  useEffect(() => {
+    function change() {
+      present(!!box.current && document.fullscreenElement === box.current);
+    }
+    document.addEventListener("fullscreenchange", change);
+    return () => document.removeEventListener("fullscreenchange", change);
+  }, []);
   const [data, set] = useState<Row>();
   const [attempt, retry] = useState(0);
   const [error, report] = useState("");
@@ -131,7 +158,7 @@ export function Viewer({ id, start = 0, cursor }: Props) {
       {document.fullscreenEnabled && (
         <button
           className="icon"
-          aria-label="全屏"
+          aria-label={fullscreen ? "退出全屏" : "全屏"}
           title="切换全屏"
           onClick={async () => {
             try {
@@ -142,16 +169,22 @@ export function Viewer({ id, start = 0, cursor }: Props) {
             }
           }}
         >
-          <Maximize />
+          {fullscreen ? <Minimize /> : <Maximize />}
         </button>
       )}
     </div>
   );
   const props = { data, current, actions, err };
   return (
-    <div className="viewer stack" ref={box}>
+    <div
+      className={
+        "viewer stack" +
+        (fullscreen && ["pdf", "office"].includes(kind) ? " presenting" : "")
+      }
+      ref={box}
+    >
       {kind === "office" || kind === "pdf" ? (
-        <Paper {...props} />
+        <Paper {...props} fullscreen={fullscreen} find={find} />
       ) : kind === "video" || kind === "audio" ? (
         <Media {...props} />
       ) : (
@@ -208,7 +241,14 @@ export type ViewProps = {
   actions: React.ReactNode;
   err: (message: string) => void;
 };
-function Paper({ data, current, actions, err }: ViewProps) {
+function Paper({
+  data,
+  current,
+  actions,
+  err,
+  fullscreen,
+  find,
+}: ViewProps & { fullscreen: boolean; find?: string }) {
   const pages = data.info.pages;
   const [active, open] = useState<{ url: string; doc: PDFDocumentProxy }>();
   // Small previews stream in full on first load. Only ranged documents need a fresh URL.
@@ -220,7 +260,57 @@ function Paper({ data, current, actions, err }: ViewProps) {
     Math.min(pages, Math.max(1, Math.floor(current.position))),
   );
   const [shown, mark] = useState(0);
-  const [zoom, scale] = useState(1);
+  const [normalZoom, changeNormal] = useState(1);
+  const [showZoom, changeShow] = useState(1);
+  const [zoom, scale] = fullscreen
+    ? [showZoom, changeShow]
+    : [normalZoom, changeNormal];
+  const [panel, toggle] = useState<"pages" | "find" | null>(
+    find?.trim() ? "find" : null,
+  );
+  const [query, search] = useState(find?.trim().slice(0, 150) || "");
+  const [hits, result] = useState<number | null>(null);
+  const [hit, select] = useState(0);
+  const [ratio, aspect] = useState(1);
+  const [laser, point] = useState(false);
+  const dot = useRef<HTMLSpanElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const searching = panel === "find" && !!query.trim();
+  function move(e: ReactPointerEvent<HTMLDivElement>) {
+    const spot = dot.current;
+    if (!spot) return;
+    if (!(e.target as Element).closest(".paper")) {
+      spot.hidden = true;
+      return;
+    }
+    const area = e.currentTarget.getBoundingClientRect();
+    spot.style.transform =
+      "translate(" +
+      (e.clientX - area.left) +
+      "px," +
+      (e.clientY - area.top) +
+      "px)";
+    spot.hidden = false;
+  }
+  function pick(n: number) {
+    if (n < 1 || n > pages || !Number.isInteger(n)) return;
+    if (panel === "pages") toggle(null);
+    go(n);
+  }
+  useEffect(() => {
+    point(false);
+    changeShow(1);
+  }, [fullscreen]);
+  useEffect(() => {
+    if (dot.current) dot.current.hidden = true;
+    result(null);
+    select(0);
+  }, [page, panel, query]);
+  useEffect(() => {
+    if (!find?.trim()) return;
+    search(find.trim().slice(0, 150));
+    toggle("find");
+  }, [find]);
   const canvas = useRef<HTMLCanvasElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const loading = !doc || page !== shown;
@@ -269,6 +359,7 @@ function Paper({ data, current, actions, err }: ViewProps) {
       await rendering.promise;
       if (cancelled) return;
       if (shown !== page) stage.current?.scrollTo(0, 0);
+      aspect(original.width / original.height);
       mark(page);
       ready(current, page);
       p.cleanup();
@@ -282,12 +373,12 @@ function Paper({ data, current, actions, err }: ViewProps) {
     };
   }, [doc, page]);
   useEffect(() => {
-    current.seek = (n) => {
-      if (n >= 1 && n <= pages) go(n);
-    };
+    current.seek = pick;
     function arrow(e: KeyboardEvent) {
       if (
         loading ||
+        e.defaultPrevented ||
+        e.isComposing ||
         e.altKey ||
         e.metaKey ||
         e.ctrlKey ||
@@ -297,9 +388,18 @@ function Paper({ data, current, actions, err }: ViewProps) {
         )
       )
         return;
-      if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      if (e.key === "Escape") {
+        if (laser) point(false);
+        else toggle(null);
+      }
+      if (
+        ["ArrowLeft", "ArrowRight"].includes(e.key) ||
+        (fullscreen && ["PageUp", "PageDown"].includes(e.key))
+      ) {
         e.preventDefault();
-        current.seek?.(page + (e.key === "ArrowLeft" ? -1 : 1));
+        current.seek?.(
+          page + (["ArrowLeft", "PageUp"].includes(e.key) ? -1 : 1),
+        );
       }
     }
     window.addEventListener("keydown", arrow);
@@ -307,16 +407,16 @@ function Paper({ data, current, actions, err }: ViewProps) {
       current.seek = undefined;
       window.removeEventListener("keydown", arrow);
     };
-  }, [page, loading, pages]);
+  }, [page, loading, pages, panel, laser, fullscreen]);
   return (
     <>
-      <div className="row between reader-toolbar">
+      <div className="row between reader-toolbar document-tools">
         <div className="row page-turn">
           <button
             aria-label="上一页"
             title="上一页 ←"
             disabled={loading || page <= 1}
-            onClick={() => go(page - 1)}
+            onClick={() => pick(page - 1)}
           >
             <ChevronLeft />
             <span>上一页</span>
@@ -328,7 +428,7 @@ function Paper({ data, current, actions, err }: ViewProps) {
             aria-label="下一页"
             title="下一页 →"
             disabled={loading || page >= pages}
-            onClick={() => go(page + 1)}
+            onClick={() => pick(page + 1)}
           >
             <span>下一页</span>
             <ChevronRight />
@@ -366,8 +466,8 @@ function Paper({ data, current, actions, err }: ViewProps) {
           </button>
           <button
             className="zoom-value"
-            aria-label="适应宽度"
-            title="适应宽度"
+            aria-label={fullscreen ? "适应整页" : "适应宽度"}
+            title={fullscreen ? "适应整页" : "适应宽度"}
             onClick={() => scale(1)}
           >
             {zoom * 100}%
@@ -381,31 +481,460 @@ function Paper({ data, current, actions, err }: ViewProps) {
             <ZoomIn />
           </button>
         </div>
+        <div className="row page-tools">
+          <button
+            aria-label="缩略图"
+            title="缩略图"
+            aria-expanded={panel === "pages"}
+            disabled={loading}
+            onClick={() => toggle(panel === "pages" ? null : "pages")}
+          >
+            <GalleryHorizontal />
+            <span>缩略图</span>
+          </button>
+          <button
+            aria-label="页内查找"
+            title="页内查找"
+            aria-expanded={panel === "find"}
+            disabled={loading}
+            onClick={() => {
+              if (panel === "find") toggle(null);
+              else {
+                toggle("find");
+                requestAnimationFrame(() => input.current?.focus());
+              }
+            }}
+          >
+            <Search />
+            <span>查找</span>
+          </button>
+          <button
+            aria-label="激光笔"
+            aria-pressed={laser}
+            title="激光笔 · 在页面上移动或拖动"
+            onClick={() => point(!laser)}
+          >
+            <Crosshair />
+            <span>激光笔</span>
+          </button>
+        </div>
         {actions}
       </div>
-      <SlidePlayer
-        mark={data.watermark}
-        key={page}
-        base={data.base}
-        page={page}
-        steps={data.info.steps?.[page] || 0}
-        zoom={zoom}
-        loading={loading}
-      >
-        <Watermark mark={data.watermark}>
-          <div className="paper" ref={stage} aria-busy={loading}>
-            {loading && <span role="status">正在读取第 {page} 页…</span>}
-            <canvas
-              aria-label={"第 " + page + " 页"}
-              ref={canvas}
-              style={{
-                width: zoom * 100 + "%",
-                visibility: loading ? "hidden" : "visible",
-              }}
-            />
+      {panel === "pages" && doc && (
+        <Thumbnails
+          doc={doc}
+          page={page}
+          pages={pages}
+          mark={data.watermark}
+          pick={pick}
+        />
+      )}
+      {panel === "find" && (
+        <div className="reader-find" role="search" aria-label="页内查找">
+          <input
+            ref={input}
+            type="search"
+            placeholder="查找本页文字"
+            aria-label="查找本页文字"
+            maxLength={150}
+            value={query}
+            onChange={(e) => search(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                e.preventDefault();
+                toggle(null);
+              }
+              if (e.key === "Enter" && hits && hits > 0)
+                select((hit + (e.shiftKey ? -1 : 1) + hits) % hits);
+            }}
+          />
+          <small role="status">
+            {!searching
+              ? "仅查本页"
+              : hits === null
+                ? "查找中…"
+                : hits === -1
+                  ? "本页无可定位文字"
+                  : hits === -2
+                    ? "本页文字过多或无法读取"
+                    : hits === 0
+                      ? "未找到"
+                      : hit +
+                        1 +
+                        " / " +
+                        hits +
+                        (hits === 100 ? "（最多 100）" : "")}
+          </small>
+          <div className="row">
+            <button
+              className="icon"
+              aria-label="上一个匹配"
+              disabled={!hits || hits < 2}
+              onClick={() => hits && select((hit + hits - 1) % hits)}
+            >
+              <ChevronUp />
+            </button>
+            <button
+              className="icon"
+              aria-label="下一个匹配"
+              disabled={!hits || hits < 2}
+              onClick={() => hits && select((hit + 1) % hits)}
+            >
+              <ChevronDown />
+            </button>
+            <button
+              className="icon"
+              aria-label="关闭查找"
+              onClick={() => toggle(null)}
+            >
+              <X />
+            </button>
           </div>
-        </Watermark>
-      </SlidePlayer>
+        </div>
+      )}
+      <div
+        className={"reader-screen" + (laser ? " laser-active" : "")}
+        style={{ "--reader-ratio": ratio } as CSSProperties}
+        onPointerMove={move}
+        onPointerDown={move}
+        onPointerUp={(e) => {
+          if (dot.current && e.pointerType !== "mouse")
+            dot.current.hidden = true;
+        }}
+        onPointerLeave={() => {
+          if (dot.current) dot.current.hidden = true;
+        }}
+        onPointerCancel={() => {
+          if (dot.current) dot.current.hidden = true;
+        }}
+      >
+        {laser && (
+          <span aria-hidden="true" className="laser-dot" hidden ref={dot} />
+        )}
+        <SlidePlayer
+          mark={data.watermark}
+          key={page}
+          base={data.base}
+          page={page}
+          steps={data.info.steps?.[page] || 0}
+          zoom={zoom}
+          finding={panel === "find"}
+          onStart={() => toggle(null)}
+          loading={loading}
+        >
+          <Watermark mark={data.watermark}>
+            <div className="paper" ref={stage} aria-busy={loading}>
+              {loading && <span role="status">正在读取第 {page} 页…</span>}
+              <div
+                className="pdf-sheet"
+                style={{
+                  width: "calc(var(--reader-fit, 100%) * " + zoom + ")",
+                  visibility: loading ? "hidden" : "visible",
+                }}
+              >
+                <canvas aria-label={"第 " + page + " 页"} ref={canvas} />
+                {doc && !loading && searching && (
+                  <PageHits
+                    doc={doc}
+                    page={page}
+                    query={query}
+                    hit={hit}
+                    result={result}
+                  />
+                )}
+              </div>
+            </div>
+          </Watermark>
+        </SlidePlayer>
+      </div>
     </>
   );
+}
+
+// One six-page batch on demand. Thumbnails never signal readiness to the progress tracker.
+function Thumbnails({
+  doc,
+  page,
+  pages,
+  mark,
+  pick,
+}: {
+  doc: PDFDocumentProxy;
+  page: number;
+  pages: number;
+  mark?: string;
+  pick: (n: number) => void;
+}) {
+  const [batch, show] = useState(Math.floor((page - 1) / 6));
+  const start = batch * 6 + 1;
+  const end = Math.min(pages, start + 5);
+  const host = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const targets = host.current!.querySelectorAll("canvas");
+    let stopped = false,
+      rendering: RenderTask | undefined;
+    async function draw() {
+      for (let n = start; n <= end && !stopped; n++) {
+        const c = targets[n - start];
+        try {
+          const p = await doc.getPage(n);
+          if (stopped) return;
+          const raw = p.getViewport({ scale: 1 });
+          const viewport = p.getViewport({
+            scale: 220 / Math.max(raw.width, raw.height),
+          });
+          c.width = viewport.width;
+          c.height = viewport.height;
+          rendering = p.render({ canvas: c, viewport });
+          await rendering.promise;
+          if (!stopped) c.dataset.ready = "true";
+          if (n !== page) p.cleanup();
+        } catch {
+          if (!stopped) c.hidden = true;
+        }
+      }
+    }
+    void draw();
+    return () => {
+      stopped = true;
+      rendering?.cancel();
+    };
+  }, [doc, start, end, page]);
+  return (
+    <div className="reader-strip" role="group" aria-label="缩略图导航">
+      <div className="row between">
+        <button
+          className="icon"
+          disabled={batch === 0}
+          onClick={() => show(batch - 1)}
+          aria-label="上一组缩略图"
+        >
+          <ChevronLeft />
+        </button>
+        <small aria-live="polite">
+          第 {start}–{end} 页 · 共 {pages} 页
+        </small>
+        <button
+          className="icon"
+          disabled={end === pages}
+          onClick={() => show(batch + 1)}
+          aria-label="下一组缩略图"
+        >
+          <ChevronRight />
+        </button>
+      </div>
+      <div ref={host} className="reader-thumbs">
+        {Array.from({ length: end - start + 1 }, (_, i) => start + i).map(
+          (n) => (
+            <button
+              key={n}
+              aria-current={n === page ? "page" : undefined}
+              aria-label={"转到第 " + n + " 页"}
+              onClick={() => pick(n)}
+            >
+              <div className="reader-thumb">
+                <canvas aria-hidden="true" />
+                {mark && (
+                  <span aria-hidden="true">
+                    {mark.split("·").at(-1)?.trim()}
+                  </span>
+                )}
+              </div>
+              {n}
+            </button>
+          ),
+        )}
+      </div>
+    </div>
+  );
+}
+
+function fold(value: string) {
+  return value
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[\s\u00ad\u200b\ufeff]/gu, "");
+}
+
+// A match can cross multiple text runs. Keep UTF-16 offsets so marks land on whole glyphs.
+function highlight(layer: TextLayer, query: string) {
+  const needle = fold(query);
+  let text = "";
+  const starts: number[] = [],
+    ends: number[] = [],
+    nodes: number[] = [];
+  const runs = layer.textContentItemsStr;
+  const spans = layer.textDivs;
+  for (let i = 0; i < runs.length; i++) {
+    const value = runs[i];
+    if (spans[i].childElementCount) spans[i].textContent = value;
+    let offset = 0;
+    for (const char of value) {
+      const unit = fold(char);
+      text += unit;
+      for (let k = 0; k < unit.length; k++) {
+        starts.push(offset);
+        ends.push(offset + char.length);
+        nodes.push(i);
+      }
+      offset += char.length;
+    }
+  }
+  let from = 0;
+  const hits: HTMLElement[][] = [];
+  if (!needle) return hits;
+  while (hits.length < 100) {
+    const pos = text.indexOf(needle, from);
+    if (pos < 0) break;
+    from = pos + needle.length;
+    const group: HTMLElement[] = [];
+    for (let i = pos; i < from; ) {
+      let j = i + 1;
+      while (j < from && nodes[j] === nodes[i]) j++;
+      const span = spans[nodes[i]];
+      const marker = document.createElement("mark");
+      const value = runs[nodes[i]];
+      const previous = span.lastElementChild as HTMLElement | null;
+      const start = previous ? Number(previous.dataset.end) : 0;
+      if (starts[i] >= start) {
+        if (!previous) span.replaceChildren();
+        else span.lastChild?.remove();
+        marker.textContent = value.slice(starts[i], ends[j - 1]);
+        marker.dataset.end = String(ends[j - 1]);
+        span.append(
+          value.slice(start, starts[i]),
+          marker,
+          value.slice(ends[j - 1]),
+        );
+        group.push(marker);
+      }
+      i = j;
+    }
+    if (group.length) hits.push(group);
+  }
+  return hits;
+}
+
+function PageHits({
+  doc,
+  page,
+  query,
+  hit,
+  result,
+}: {
+  doc: PDFDocumentProxy;
+  page: number;
+  query: string;
+  hit: number;
+  result: (n: number) => void;
+}) {
+  const host = useRef<HTMLDivElement>(null);
+  const [layer, set] = useState<TextLayer | number>();
+  const [groups, update] = useState<HTMLElement[][]>([]);
+  useEffect(() => {
+    const box = host.current!;
+    let cancelled = false,
+      observer: ResizeObserver | undefined,
+      layer: TextLayer | undefined;
+    async function paint() {
+      const pdf = await import("pdfjs-dist");
+      if (cancelled) return;
+      const p = await doc.getPage(page);
+      if (cancelled) return;
+      const content = await p.getTextContent();
+      if (cancelled) return;
+      if (
+        content.items.length > 5000 ||
+        content.items.reduce(
+          (n, item) => n + ("str" in item ? item.str.length : 0),
+          0,
+        ) > 100000
+      ) {
+        set(-2);
+        return;
+      }
+      const target = document.createElement("div");
+      const viewport = p.getViewport({ scale: 1 });
+      box.replaceChildren(target);
+      layer = new pdf.TextLayer({
+        textContentSource: content,
+        container: target,
+        viewport,
+      });
+      await layer.render();
+      if (cancelled) return;
+      const rotated = viewport.rotation % 180 !== 0;
+      target.style.width =
+        (rotated ? viewport.height : viewport.width) / viewport.userUnit + "px";
+      target.style.height =
+        (rotated ? viewport.width : viewport.height) / viewport.userUnit + "px";
+      const offset =
+        (
+          {
+            90: " translateY(-100%)",
+            180: " translate(-100%,-100%)",
+            270: " translateX(-100%)",
+          } as Record<number, string>
+        )[viewport.rotation] || "";
+      observer = new ResizeObserver(() => {
+        target.style.transform =
+          "scale(" +
+          box.clientWidth / (viewport.width / viewport.userUnit) +
+          ") rotate(" +
+          viewport.rotation +
+          "deg)" +
+          offset;
+      });
+      observer.observe(box);
+      set(layer.textContentItemsStr.some((t) => t.trim()) ? layer : -1);
+    }
+    void paint().catch(() => {
+      if (!cancelled) set(-2);
+    });
+    return () => {
+      cancelled = true;
+      observer?.disconnect();
+      layer?.cancel();
+      box.replaceChildren();
+    };
+  }, [doc, page]);
+  useEffect(() => {
+    if (!layer) return;
+    const timer = setTimeout(() => {
+      if (typeof layer === "number") {
+        result(layer);
+        return;
+      }
+      const values = highlight(layer, query);
+      update(values);
+      result(values.length);
+    }, 160);
+    return () => clearTimeout(timer);
+  }, [layer, query, result]);
+  useEffect(() => {
+    const current = groups[hit];
+    if (!current) return;
+    const target = current[0];
+    for (const mark of current) mark.classList.add("match-current");
+    const stage = target.closest(".paper");
+    if (stage && stage.clientHeight) {
+      const area = stage.getBoundingClientRect();
+      const bounds = target.getBoundingClientRect();
+      if (
+        bounds.top < area.top ||
+        bounds.bottom > area.bottom ||
+        bounds.left < area.left ||
+        bounds.right > area.right
+      ) {
+        stage.scrollBy(
+          bounds.left - area.left - area.width / 2,
+          bounds.top - area.top - area.height / 2,
+        );
+      }
+    }
+    return () => {
+      for (const mark of current) mark.classList.remove("match-current");
+    };
+  }, [hit, groups]);
+  return <div className="pdf-lookup" aria-hidden="true" ref={host} />;
 }

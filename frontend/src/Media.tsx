@@ -1,8 +1,20 @@
-import { useEffect, useRef, useState } from "react";
-import { Captions, RotateCcw, RotateCw } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Captions, PictureInPicture2, RotateCcw, RotateCw } from "lucide-react";
 import { notify } from "./ui";
 import { Watermark } from "./Watermark";
 import type { ViewProps } from "./Viewer";
+import "./media.css";
+
+const speedKey = "motorlearn.playbackRate";
+function rememberedRate() {
+  try {
+    const rate = Number(localStorage.getItem(speedKey));
+    if (rate >= 0.5 && rate <= 2) return rate;
+  } catch {
+    // Storage can be disabled on a shared or managed device.
+  }
+  return 1;
+}
 
 function clock(seconds: number) {
   const t = Math.floor(seconds);
@@ -14,18 +26,45 @@ function clock(seconds: number) {
 type Cue = { start: number; text: string };
 function Transcript({
   cues,
+  active,
   seek,
 }: {
   cues: Cue[];
+  active: number;
   seek: (n: number) => void;
 }) {
   const [filter, set] = useState("");
-  const [limit, more] = useState(60);
-  const matches = cues.filter((c) =>
-    c.text.toLowerCase().includes(filter.trim().toLowerCase()),
+  const [offset, move] = useState(0);
+  const [follow, track] = useState(true);
+  const [opened, open] = useState(false);
+  const panel = useRef<HTMLDivElement>(null);
+  const query = filter.trim().toLowerCase();
+  const matches = useMemo(
+    () =>
+      query ? cues.filter((c) => c.text.toLowerCase().includes(query)) : cues,
+    [query, cues],
   );
+  useEffect(() => {
+    if (!follow || query || !opened || active < 0) return;
+    const index = cues.findIndex((cue) => cue.start === active);
+    if (index < 0) return;
+    if (index < offset || index >= offset + 60) {
+      move(Math.max(0, index - 15));
+      return;
+    }
+    const box = panel.current;
+    const line = box?.querySelector<HTMLElement>('[aria-current="time"]');
+    if (line && box) {
+      // Only scroll the transcript. Keep the video and page position steady.
+      box.scrollTop =
+        line.offsetTop - (box.clientHeight - line.offsetHeight) / 2;
+    }
+  }, [follow, query, opened, active, offset, cues]);
   return (
-    <details className="transcript">
+    <details
+      className="transcript"
+      onToggle={(e) => open(e.currentTarget.open)}
+    >
       <summary>搜索字幕 · {cues.length} 条</summary>
       <input
         type="search"
@@ -34,18 +73,55 @@ function Transcript({
         value={filter}
         onChange={(e) => {
           set(e.target.value);
-          more(60);
+          move(0);
         }}
       />
-      <div>
-        {matches.slice(0, limit).map((c, i) => (
-          <button key={i} onClick={() => seek(c.start)}>
+      <label className="cue-follow">
+        <input
+          type="checkbox"
+          checked={follow && !query}
+          disabled={!!query}
+          onChange={(e) => track(e.target.checked)}
+        />
+        {query ? `已暂停跟随 · 匹配 ${matches.length} 条` : "跟随播放位置"}
+      </label>
+      <div
+        className="cue-window"
+        ref={panel}
+        onWheel={() => track(false)}
+        onTouchMove={() => track(false)}
+      >
+        {offset > 0 && (
+          <button
+            onClick={() => {
+              track(false);
+              move(Math.max(0, offset - 60));
+              panel.current!.scrollTop = 0;
+            }}
+          >
+            上一组字幕
+          </button>
+        )}
+        {matches.slice(offset, offset + 60).map((c, i) => (
+          <button
+            key={`${c.start}-${i}`}
+            aria-current={c.start === active ? "time" : undefined}
+            onClick={() => seek(c.start)}
+          >
             <time>{clock(c.start)}</time>
             {c.text}
           </button>
         ))}
-        {matches.length > limit && (
-          <button onClick={() => more(limit + 60)}>显示更多</button>
+        {matches.length > offset + 60 && (
+          <button
+            onClick={() => {
+              track(false);
+              move(offset + 60);
+              panel.current!.scrollTop = 0;
+            }}
+          >
+            下一组字幕
+          </button>
         )}
         {!matches.length && <small>没有匹配的字幕</small>}
       </div>
@@ -64,15 +140,43 @@ export function Media({ data, current, actions, err }: ViewProps) {
   const [adaptiveHeight, auto] = useState(0);
   const [network, status] = useState("");
   const [loaded, setLoaded] = useState(false);
-  const [rate, speed] = useState(1);
+  const [rate, speed] = useState(rememberedRate);
+  const [floating, pip] = useState(false);
+  const [active, highlight] = useState(-1);
   const [cues, list] = useState<Cue[]>([]);
   const [enabled, show] = useState(true);
   const [trackError, failed] = useState(false);
   const saved = useRef({
     time: current.position >= info.duration - 0.15 ? 0 : current.position,
     resume: false,
-    rate: 1,
+    rate,
   });
+  useEffect(() => {
+    try {
+      localStorage.setItem(speedKey, String(rate));
+    } catch {
+      // Continue to support playback without browser storage.
+    }
+  }, [rate]);
+  useEffect(() => {
+    const el = ref.current!;
+    const update = () => pip(document.pictureInPictureElement === el);
+    el.addEventListener("enterpictureinpicture", update);
+    el.addEventListener("leavepictureinpicture", update);
+    return () => {
+      el.removeEventListener("enterpictureinpicture", update);
+      el.removeEventListener("leavepictureinpicture", update);
+    };
+  }, []);
+  async function floatVideo() {
+    try {
+      if (document.pictureInPictureElement === ref.current)
+        await document.exitPictureInPicture();
+      else await ref.current!.requestPictureInPicture();
+    } catch {
+      notify("此设备暂时无法切换画中画，可继续在页面内播放");
+    }
+  }
   useEffect(() => {
     const el = ref.current!;
     let closed = false,
@@ -88,6 +192,11 @@ export function Media({ data, current, actions, err }: ViewProps) {
     setLoaded(false);
     current.ready = false;
     current.playing = false;
+    current.seek = (seconds) => {
+      if (!Number.isFinite(seconds)) return;
+      saved.current.time = Math.max(0, Math.min(seconds, info.duration));
+      if (started) el.currentTime = saved.current.time;
+    };
     function sync() {
       if (!started || closed || el.seeking) return;
       current.position = el.currentTime;
@@ -124,6 +233,9 @@ export function Media({ data, current, actions, err }: ViewProps) {
     };
     el.onseeking = () => {
       current.playing = false;
+      // A quality switch can arrive before the sought fragment finishes loading.
+      // Preserve the requested position without reporting it as watched.
+      if (started && !closed) saved.current.time = el.currentTime;
     };
     el.onseeked = () => {
       if (started) {
@@ -164,14 +276,28 @@ export function Media({ data, current, actions, err }: ViewProps) {
       const url = base + (height || "master") + ".m3u8";
       // Some Chrome builds advertise native HLS but abort on a single transient
       // fragment error. Prefer the bounded hls.js retry policy where MSE works.
-      const Hls = (await import("hls.js")).default;
+      // Captions use the browser's <track>, not an embedded HLS subtitle stream.
+      const Hls: typeof import("hls.js").default =
+        // @ts-expect-error hls.js ships its declarations at the main entry only.
+        (await import("hls.js/light")).default;
       if (closed) return;
       if (!Hls.isSupported()) {
         if (el.canPlayType("application/vnd.apple.mpegurl")) el.src = url;
         else fail();
         return;
       }
+      const policy = Hls.DefaultConfig.fragLoadPolicy.default;
       const hls = new Hls({
+        fragLoadPolicy: {
+          default: {
+            ...policy,
+            errorRetry: {
+              ...policy.errorRetry!,
+              retryDelayMs: 250,
+              maxRetryDelayMs: 4000,
+            },
+          },
+        },
         startPosition: saved.current.time,
         startLevel: 0,
         backBufferLength: 30,
@@ -200,6 +326,7 @@ export function Media({ data, current, actions, err }: ViewProps) {
         saved.current.resume = !el.paused && !el.ended;
       }
       closed = true;
+      current.seek = undefined;
       window.clearTimeout(buffering);
       el.onloadedmetadata =
         el.onpause =
@@ -224,6 +351,7 @@ export function Media({ data, current, actions, err }: ViewProps) {
     const node = el?.querySelector("track");
     if (!el || !node) return;
     const track = node.track;
+    const follow = () => highlight(track.activeCues?.[0]?.startTime ?? -1);
     const error = () => failed(true);
     const collect = () => {
       if (!track.cues?.length) return;
@@ -234,10 +362,12 @@ export function Media({ data, current, actions, err }: ViewProps) {
         })),
       );
       failed(false);
+      follow();
     };
     const sync = () => show(track.mode === "showing");
     track.mode = enabled ? "showing" : "hidden";
     node.addEventListener("load", collect);
+    track.addEventListener("cuechange", follow);
     node.addEventListener("error", error);
     el.addEventListener("loadeddata", collect);
     el.textTracks.addEventListener("change", sync);
@@ -245,6 +375,7 @@ export function Media({ data, current, actions, err }: ViewProps) {
     else collect();
     return () => {
       node.removeEventListener("load", collect);
+      track.removeEventListener("cuechange", follow);
       node.removeEventListener("error", error);
       el.removeEventListener("loadeddata", collect);
       el.textTracks.removeEventListener("change", sync);
@@ -252,7 +383,7 @@ export function Media({ data, current, actions, err }: ViewProps) {
   }, [base, height]);
   const seek = (position: number) => {
     if (!ref.current || !loaded) return;
-    ref.current.currentTime = Math.max(0, Math.min(position, info.duration));
+    current.seek?.(position);
   };
   const toggle = (on: boolean) => {
     const track = ref.current?.querySelector("track")?.track;
@@ -363,11 +494,27 @@ export function Media({ data, current, actions, err }: ViewProps) {
             字幕
           </button>
         )}
+        {video && document.pictureInPictureEnabled && (
+          <button
+            type="button"
+            disabled={!loaded}
+            aria-pressed={floating}
+            onClick={floatVideo}
+          >
+            <PictureInPicture2 />
+            {floating ? "退出画中画" : "画中画"}
+          </button>
+        )}
       </div>
+      {floating && (
+        <small role="status">
+          画中画由浏览器显示，切到后台不累计学习时长。
+        </small>
+      )}
       {trackError && (
         <small role="alert">字幕加载失败，可重新打开本单元。</small>
       )}
-      {!!cues.length && <Transcript cues={cues} seek={seek} />}
+      {!!cues.length && <Transcript cues={cues} active={active} seek={seek} />}
     </>
   );
 }

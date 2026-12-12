@@ -78,7 +78,7 @@ def _probe(source, kind):
 
 
 def _heights(height):
-    values = os.getenv("HLS_HEIGHTS", "360,720,1080").split(",")
+    values = os.getenv("HLS_HEIGHTS", "180,360,720,1080").split(",")
     try:
         requested = {int(v) for v in values if v.strip()}
     except ValueError:
@@ -299,9 +299,13 @@ def audiovisual(source, out, kind, progress):
                     "-ac",
                     "2",
                     "-force_key_frames",
-                    "expr:gte(t,n_forced*5)",
+                    # Shorten only the initial wait. Keep later segments at five
+                    # seconds so long courses do not multiply signed requests.
+                    "expr:gte(t,if(eq(n_forced,0),0,2+(n_forced-1)*5))",
                     "-sc_threshold",
                     "0",
+                    "-hls_init_time",
+                    "2",
                     "-hls_time",
                     "5",
                     "-hls_playlist_type",

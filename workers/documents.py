@@ -65,7 +65,7 @@ def _index(reader):
     count = len(reader.pages)
     if not 1 <= count <= MAX_PAGES:
         raise _InvalidPDF(f"PDF 为空或超过 {MAX_PAGES} 页，请检查文件或拆分上传")
-    pages, warnings = [], []
+    pages, warnings, numbers = [], [], []
     remaining = TOTAL_CHARS
     failed = 0
     limited = count > INDEX_PAGES
@@ -85,6 +85,7 @@ def _index(reader):
             size = min(remaining, PAGE_CHARS)
             limited |= len(text) > size
             pages.append(text[:size])
+            numbers.append(i + 1)
             remaining -= len(pages[-1]) + 1
     if not pages:
         warnings.append("未提取到可检索文字。扫描件可先识别文字再上传。")
@@ -92,7 +93,12 @@ def _index(reader):
         warnings.append(f"有 {failed} 页文字提取失败，部分内容无法检索。")
     if limited:
         warnings.append("文档较长，仅部分内容可检索，仍可逐页阅读。")
-    return {"pages": count, "indexed_pages": len(pages), "warnings": warnings}, "\n".join(pages)
+    return {
+        "pages": count,
+        "indexed_pages": len(pages),
+        "index_page_numbers": numbers,
+        "warnings": warnings,
+    }, "\n".join(pages)
 
 
 def _parse_pdf(path):

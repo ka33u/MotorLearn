@@ -1,4 +1,4 @@
-import { useState, useRef, type ReactNode } from "react";
+import { useState, useRef, useEffect, type ReactNode } from "react";
 import {
   ListOrdered,
   ChevronLeft,
@@ -15,6 +15,8 @@ type Props = {
   steps: number;
   loading: boolean;
   zoom: number;
+  finding: boolean;
+  onStart: () => void;
   mark?: string;
 };
 
@@ -27,12 +29,17 @@ export function SlidePlayer({
   steps,
   loading,
   zoom,
+  finding,
+  onStart,
   mark,
 }: Props) {
   const [index, select] = useState<number | null>(null);
   const [ready, setReady] = useState("");
   const [error, setError] = useState(false);
   const controls = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (finding) select(null);
+  }, [finding]);
   if (!steps) return <>{children}</>;
 
   const active = index !== null;
@@ -43,6 +50,7 @@ export function SlidePlayer({
       : "";
   const pending = !!frame && ready !== frame;
   function step(next: number | null) {
+    if (next === 0) onStart();
     controls.current?.focus({ preventScroll: true });
     setError(false);
     setReady("");
@@ -146,7 +154,7 @@ export function SlidePlayer({
                 select(null);
               }}
               style={{
-                width: zoom * 100 + "%",
+                width: "calc(var(--reader-fit, 100%) * " + zoom + ")",
                 visibility: pending ? "hidden" : "visible",
               }}
             />

@@ -1,0 +1,24 @@
+.transcript .cue-follow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  font-size: 0.88rem;
+}
+.transcript .cue-follow input {
+  width: 17px;
+  height: 17px;
+}
+.transcript .cue-window {
+  position: relative;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+}
+.transcript .cue-window button[aria-current="time"] {
+  background: color-mix(in srgb, var(--blue) 12%, transparent);
+  box-shadow: inset 3px 0 var(--blue);
+  color: var(--ink);
+}
+.viewer .media-seek {
+  flex-wrap: wrap;
+}

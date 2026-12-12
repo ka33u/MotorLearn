@@ -5,13 +5,14 @@ from pathlib import Path
 
 import uvicorn
 from fastapi import HTTPException
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from backend.main import app
 
 dist = Path("frontend/dist")
-app.mount("/assets", StaticFiles(directory=dist / "assets"))
+app.mount("/assets", GZipMiddleware(StaticFiles(directory=dist / "assets"), minimum_size=1024))
 
 
 @app.get("/{path:path}", include_in_schema=False)

@@ -44,7 +44,14 @@ try {
   p.on("pageerror", (e) => errors.push(e.message));
   p.on("response", (r) => {
     const name = new URL(r.url()).pathname.split("/").pop();
-    if (/\.(?:m3u8|ts|js)$/.test(name)) console.log("网络", name, r.status());
+    if (/\.(?:m3u8|ts|js)$/.test(name))
+      console.log(
+        "网络",
+        name,
+        r.status(),
+        r.headers()["content-encoding"] ?? "",
+        started ? Date.now() - started : 0,
+      );
     if (name.endsWith(".m3u8")) manifests.push(name);
     if (name.endsWith(".ts")) parts.push([name, r.status()]);
   });
@@ -103,10 +110,13 @@ try {
   await video.evaluate(async (v) => {
     v.muted = true;
     await v.play();
+    window.waits = [];
+    v.addEventListener("waiting", () => window.waits.push(v.currentTime));
   });
   const current = () => video.evaluate((v) => v.currentTime);
   await expect.poll(current, { timeout: 10000 }).toBeGreaterThan(0);
   const startup = Date.now() - started;
+  console.log("签名请求至起播（毫秒）", startup);
   await expect.poll(current, { timeout: 15000 }).toBeGreaterThan(5.2);
   expect(manifests).toContain("master.m3u8");
   expect(manifests).toContain("180.m3u8");
@@ -124,15 +134,34 @@ try {
   await speed(6000, 30);
   await expect.poll(current, { timeout: 14000 }).toBeGreaterThan(11);
   await video.evaluate((v) => v.pause());
+  const pausedAt = await current();
+  const waits = await p.evaluate(() => window.waits);
+  // The last timed heartbeat can exceed 10 s before the pause reaches the API.
+  // Ensure we compare the restored position to the committed pause, not that tick.
   await expect
     .poll(async () => (await stats()).units[1].progress.position)
-    .toBeGreaterThan(10);
+    .toBeCloseTo(pausedAt, 0);
   const position = (await stats()).units[1].progress.position;
+  expect(position).toBeGreaterThan(10);
+  await p.getByLabel("倍速").selectOption("1.5");
+  await expect.poll(() => video.evaluate((v) => v.playbackRate)).toBe(1.5);
   await p.reload();
   await expect.poll(current, { timeout: 10000 }).toBeCloseTo(position, 0);
+  await expect.poll(() => video.evaluate((v) => v.playbackRate)).toBe(1.5);
+  await expect(p.getByLabel("倍速")).toHaveValue("1.5");
+  if (await p.evaluate(() => !!document.pictureInPictureEnabled)) {
+    await p.getByRole("button", { name: "画中画", exact: true }).click();
+    await p
+      .getByRole("button", { name: "退出画中画" })
+      .click({ timeout: 3500 });
+    await expect(
+      p.getByRole("button", { name: "画中画", exact: true }),
+    ).toBeVisible();
+    console.log("画中画进入及退出通过");
+  }
   expect(errors).toEqual([]);
   console.log(
-    JSON.stringify({ startup_ms: startup, position, manifests, parts }),
+    JSON.stringify({ startup_ms: startup, position, waits, manifests, parts }),
   );
 } finally {
   await browser.close();

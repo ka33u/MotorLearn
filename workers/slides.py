@@ -14,6 +14,8 @@ from PIL import Image
 
 P = "{http://schemas.openxmlformats.org/presentationml/2006/main}"
 R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
+A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+MC = "{http://schemas.openxmlformats.org/markup-compatibility/2006}"
 PKG = "{http://schemas.openxmlformats.org/package/2006/relationships}"
 CT = "{http://schemas.openxmlformats.org/package/2006/content-types}"
 SLIDE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide"
@@ -64,6 +66,27 @@ def _target(effect):
     return ids.pop()
 
 
+def _unambiguous_ids(tree):
+    ids = [node.get("id", "") for node in tree.iter(P + "cNvPr")]
+    if any(not re.fullmatch(r"0|[1-9][0-9]*", value) for value in ids):
+        return False
+    if len(set(ids)) == len(ids):
+        return True
+    # Some legacy equations use id=0 for each nested fallback bitmap. These previews
+    # are never click targets. Leave the enclosing frame and its XML untouched.
+    previews = tree.findall(
+        "./p:graphicFrame/a:graphic/a:graphicData[@uri='http://schemas.openxmlformats.org/presentationml/2006/ole']"
+        "/mc:AlternateContent/mc:Fallback/p:oleObj[@progId='Equation.3'][p:embed]"
+        "/p:pic/p:nvPicPr/p:cNvPr[@id='0']",
+        {"p": P[1:-1], "a": A[1:-1], "mc": MC[1:-1]},
+    )
+    return (
+        len(previews) >= 2
+        and ids.count("0") == len(previews)
+        and len(set(ids)) == len(ids) - len(previews) + 1
+    )
+
+
 def _groups(slide):
     tree = slide.find(P + "cSld/" + P + "spTree")
     timeline = slide.find(P + "timing")
@@ -95,8 +118,14 @@ def _groups(slide):
         for e in slide.iter()
     ):
         return []
-    shape_ids = [el.get("id") for el in tree.iter(P + "cNvPr")]
-    if None in shape_ids or len(set(shape_ids)) != len(shape_ids):
+    if not _unambiguous_ids(tree):
+        return []
+    # Reject even indirect references to the zero placeholder, including build lists.
+    if any(
+        not re.fullmatch(r"[1-9][0-9]*", node.get("spid", ""))
+        for node in timeline.iter()
+        if node.tag in {P + "spTgt", P + "bldP"}
+    ):
         return []
     shapes = {}
     for shape in tree:
@@ -156,7 +185,13 @@ def _groups(slide):
             step.append(target)
         if not automatic:
             result.append(step)
-    if any(el.get("id") in seen for el in tree.iter() if el.tag.endswith(("}stCxn", "}endCxn"))):
+    if any(el.get("spid") not in seen for el in timeline.iter(P + "bldP")):
+        return []
+    if any(
+        el.get("id") in seen or not re.fullmatch(r"[1-9][0-9]*", el.get("id", ""))
+        for el in tree.iter()
+        if el.tag.endswith(("}stCxn", "}endCxn"))
+    ):
         return []
     if len(result) > MAX_STEPS or len(seen) != sum(bool(e.get("presetClass")) for e in nodes):
         return []
@@ -194,7 +229,7 @@ def _prepare(source, output, pages, animated=None):
     for ns, namespace in [
         ("p", P),
         ("r", R),
-        ("a", "{http://schemas.openxmlformats.org/drawingml/2006/main}"),
+        ("a", A),
     ]:
         ET.register_namespace(ns, namespace[1:-1])
     with ZipFile(source) as z:

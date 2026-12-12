@@ -313,7 +313,9 @@ async def burst(url, tokens, eid, timeout, stream):
             if stream:
                 # Pace subsequent fragments and playback updates, never count a skipped range as watched.
                 anchor = time.perf_counter()
-                segments = {4: 1, 8: 2, 13: 3, 19: 4}
+                # 21 s fixture, now 2 + 5 + 5 + 5 + 4 s. Keep the same prefetch
+                # lead and all seven heartbeat times, with no overlapping slots.
+                segments = {1: 1, 5: 2, 10: 3, 16: 4}
                 for second in sorted([*range(0, 19, 3), *segments]):
                     await asyncio.sleep(max(0, anchor + second - time.perf_counter()))
                     if second in segments:
@@ -427,8 +429,8 @@ def main():
     args = parser.parse_args()
     if sum(args.levels) > 2000:
         parser.error("单次仅允许合计最多 2000 个独立测试账号")
-    if not (1 <= min(args.levels) <= max(args.levels) <= 500 and 2 <= args.timeout <= 45):
-        parser.error("每级仅可 1 至 500 人，单次等待 2 至 45 秒")
+    if not (1 <= min(args.levels) <= max(args.levels) <= 1000 and 2 <= args.timeout <= 45):
+        parser.error("每级仅可 1 至 1000 人，单次等待 2 至 45 秒")
     with tempfile.TemporaryDirectory(prefix="ml-load-", dir="/tmp") as tmpdir:
         tmp = Path(tmpdir)
         with sandbox(tmp) as url:
