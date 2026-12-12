@@ -764,3 +764,144 @@ summary {
     grid-template-columns: 1fr 1fr;
   }
 }
+.filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 12px;
+  align-items: end;
+}
+.filters button {
+  height: 44px;
+}
+.metric {
+  gap: 6px;
+}
+.metric strong {
+  font-size: 28px;
+  letter-spacing: -0.5px;
+}
+.metric small {
+  font-weight: 500;
+}
+.welcome {
+  background: linear-gradient(112deg, #0a285f, #155dc1);
+  border-radius: 12px;
+  padding: 28px 32px;
+  color: white;
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+}
+.welcome small,
+.welcome p {
+  color: #d6e7ff;
+}
+.welcome .stack {
+  gap: 10px;
+  max-width: 62%;
+}
+.welcome .row {
+  margin-top: 8px;
+  gap: 20px;
+}
+.welcome .btn {
+  color: #125aca;
+  background: white;
+}
+.welcome .motor {
+  position: absolute;
+  right: 2%;
+  top: -3%;
+  height: 105%;
+  width: 40%;
+  margin: 0;
+  z-index: -1;
+}
+.dashboard {
+  display: grid;
+  grid-template-columns: 1.4fr 1fr;
+  gap: 18px;
+}
+.entry,
+.shortcuts a {
+  justify-content: flex-start;
+  white-space: normal;
+  gap: 14px;
+}
+.entry {
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.entry:last-child {
+  border: none;
+}
+.entry svg:first-child {
+  color: var(--blue);
+}
+.entry svg:last-child,
+.shortcuts svg {
+  margin-left: auto;
+  color: var(--muted);
+  width: 16px;
+}
+.shortcuts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
+  gap: 10px;
+}
+.shortcuts a {
+  background: var(--bg);
+  border: 1px solid transparent;
+  border-radius: 8px;
+  padding: 14px 10px;
+  font-weight: 600;
+}
+.shortcuts a:hover {
+  border-color: var(--blue);
+}
+.shortcuts small {
+  display: block;
+  font-size: 12px;
+  font-weight: 400;
+}
+.shortcuts span {
+  color: var(--blue);
+  font-size: 16px;
+}
+.shortcuts a {
+  gap: 10px;
+}
+.dashboard .empty {
+  margin: auto;
+}
+.dashboard article {
+  border: 0;
+  padding: 0;
+}
+@media (max-width: 1000px) {
+  .dashboard {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 640px) {
+  .welcome {
+    padding: 22px;
+  }
+  .welcome .stack {
+    max-width: 100%;
+  }
+  .welcome .motor {
+    opacity: 0.22;
+    right: -15%;
+    width: 80%;
+  }
+  .welcome .row {
+    gap: 10px;
+  }
+  .shortcuts {
+    grid-template-columns: 1fr 1fr;
+  }
+  .shortcuts svg {
+    display: none;
+  }
+}

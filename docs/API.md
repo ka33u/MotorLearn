@@ -3,3 +3,10 @@
 账号接口包括 POST /login、/logout、/password、/read，GET /me。管理员 GET /org、/audit，POST /departments、/positions、/roles、/users、/settings，PUT /users/{id}。org 权限能授予管理角色，等同受信任的系统管理员。
 POST /uploads 传 filename、size、digest、可选 asset，按返回的 received 从 PUT /uploads/{id}?offset=… 续传，每块不超过 4 MiB。POST /uploads/{id}/finish 后轮询 GET /assets?q=…。POST /versions/{id}/approve 或 retry。GET /access/{id} 获取 15 分钟会话绑定地址前缀。
 GET /courses 查询可管理版本，POST /categories、/courses 与 /courses/{id}/{submit|publish|reject|retire|archive} 编排发布。学员 GET /learning，POST /units/{id}/heartbeat 传 mode、position 与唯一 nonce，POST /units/{id}/notes 和 /feedback/{id}。
+
+## 培训与考试
+* POST /questions 维护题库，previous 指向旧版本。POST /papers 传 questions 数组，draw 为 0 时使用全部命题。GET /bank 返回本人题库与可用试卷。
+* POST /tasks 传 title、kind、due、courses、papers、users、departments、positions 和 everyone，人员范围取并集。GET /tasks 查询本人培训和答卷摘要。POST /tasks/{id}/remind 站内催办未完成人员。
+* POST /start/{enrollment}/{paper} 创建或恢复，GET /attempts/{id} 读取。POST /attempts/{id}/save 或 submit 传 values 映射，键是题号，值为字符串数组。switched 标记切屏。超时仅结算已保存的内容。提交后再次提交只读结果。
+* GET /grading 查待阅非本人卷，POST /grading/{id} 传 points 映射，主观题每题 0 至 100。客观题完全匹配计 100，其他计 0。空白主观题 0 分。总分取各题算术平均保留两位小数。
+* GET /report 可按 dept、position、person、start、end 筛选，时间按名单创建时间左闭右开，excel=true 返回工作簿。部门权限要求指派快照与当前部门均在下属范围。

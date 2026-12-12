@@ -211,13 +211,12 @@ def courses(s: DB, u: Actor):
 
 
 def assigned(uid):
-    return (
-        select(Edition)
-        .join(TaskCourse, TaskCourse.edition == Edition.id)
+    visible = (
+        select(TaskCourse.edition)
         .join(Enrollment, Enrollment.task == TaskCourse.task)
-        .where(Enrollment.user == uid, Edition.status == "published")
-        .distinct()
+        .where(Enrollment.user == uid)
     )
+    return select(Edition).where(Edition.status == "published", Edition.id.in_(visible))
 
 
 @router.get("/learning")

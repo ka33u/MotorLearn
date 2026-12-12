@@ -7,6 +7,7 @@ type Props = { id: number; start?: number; cursor?: { current: Cursor } };
 export function Viewer({ id, start = 0, cursor }: Props) {
   const q = useData("access/" + id, 720000),
     data = q.data;
+  const [loaded, setLoaded] = useState(false);
   const [page, go] = useState(Math.max(1, Math.round(start))),
     [zoom, scale] = useState(1),
     [height, quality] = useState(0),
@@ -63,7 +64,9 @@ export function Viewer({ id, start = 0, cursor }: Props) {
         const el = media.current,
           resume = !el.paused;
         const from = el.currentTime || initial.current;
+        setLoaded(false);
         el.onloadedmetadata = () => {
+          setLoaded(true);
           el.currentTime = from;
           ready(from);
           if (resume) void el.play();
@@ -191,6 +194,7 @@ export function Viewer({ id, start = 0, cursor }: Props) {
           </button>
         </div>
       </div>
+      {kind === "video" && !loaded && !error && <small>正在载入视频…</small>}
       {error && <div className="danger">{error}</div>}
       {kind === "office" && (
         <small>
@@ -203,7 +207,12 @@ export function Viewer({ id, start = 0, cursor }: Props) {
         </div>
       )}
       {kind === "video" && (
-        <video playsInline controls ref={media} poster={base + "cover.jpg"} />
+        <video
+          playsInline
+          controls={loaded}
+          ref={media}
+          poster={base + "cover.jpg"}
+        />
       )}
       {kind === "audio" && <audio controls ref={media} />}
       {kind === "text" && <pre>{text}</pre>}

@@ -1,3 +1,13 @@
+import { Home, Admin, Profile } from "./Home";
+import { ContactRound } from "lucide-react";
+import { Bank, Grading, Tasks } from "./Tests";
+import { Reports } from "./Reports";
+import {
+  FileQuestion,
+  ListChecks,
+  ChartNoAxesCombined,
+  FilePenLine,
+} from "lucide-react";
 import { Courses, Learn } from "./Courses";
 import { LibraryBig, NotebookTabs } from "lucide-react";
 import { Resources } from "./Resources";
@@ -180,24 +190,17 @@ function Login() {
     </div>
   );
 }
-function Home() {
-  const me = useMe();
-  return (
-    <>
-      <Title title={"你好，" + me.name} desc={me.settings.title} />
-      <section>
-        <h2>培训公告</h2>
-        {me.settings.notice || <Empty text="暂无新公告" />}
-      </section>
-    </>
-  );
-}
 type Page = [string, string, typeof Bell, ComponentType, string?];
 const pages: Page[] = [
   ["/", "学习首页", BookOpen, Home],
   ["/learn", "课程中心", LibraryBig, Learn],
-  ["/admin", "管理概览", LayoutDashboard, Home, "*"],
+  ["/tasks", "培训任务", ListChecks, Tasks],
+  ["/profile", "学习档案", ContactRound, Profile],
+  ["/admin", "管理概览", LayoutDashboard, Admin, "*"],
   ["/courses", "课程管理", NotebookTabs, Courses, "teach|review"],
+  ["/bank", "题库与试卷", FileQuestion, Bank, "teach"],
+  ["/reports", "培训管理", ChartNoAxesCombined, Reports, "report|dept|assign"],
+  ["/grading", "人工阅卷", FilePenLine, Grading, "grade"],
   ["/resources", "课件资源库", FolderOpen, Resources, "teach|review"],
   ["/org", "组织与人员", Users, Org, "org"],
   ["/audit", "审计日志", ClipboardList, Audit, "audit"],

@@ -57,13 +57,11 @@ function Builder({
     for (const u of initial.units || []) {
       if (!map.has(u.chapter))
         map.set(u.chapter, { title: u.section, units: [] });
-      map
-        .get(u.chapter)
-        .units.push({
-          version: u.version,
-          title: u.title,
-          required: u.required,
-        });
+      map.get(u.chapter).units.push({
+        version: u.version,
+        title: u.title,
+        required: u.required,
+      });
     }
     return map.size ? [...map.values()] : [blank()];
   });
@@ -505,14 +503,29 @@ function Player({
   }
   useEffect(() => {
     let started = false;
+    let previous = cursor.current.position;
     const tick = () => {
       if (!cursor.current.ready || document.hidden) return;
       if (!started) {
         void beat("start");
         started = true;
-      } else void beat(type && !cursor.current.playing ? "pause" : "tick");
+      } else
+        void beat(
+          type &&
+            !cursor.current.playing &&
+            previous === cursor.current.position
+            ? "pause"
+            : "tick",
+        );
+      previous = cursor.current.position;
     };
-    const timer = setInterval(tick, 4000);
+    let last = 0;
+    const timer = setInterval(() => {
+      if (!started || Date.now() - last > 3000) {
+        tick();
+        last = Date.now();
+      }
+    }, 200);
     const visibility = () => {
       if (document.hidden) {
         void beat("pause");

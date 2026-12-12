@@ -25,6 +25,16 @@ def generate(folder):
     book = Workbook()
     book.active.append(["Training", "Sample"])
     book.save(folder / "motor.xlsx")
+    for extension in ("ppt", "doc", "xls"):
+        run(
+            "soffice",
+            "--headless",
+            "--convert-to",
+            extension,
+            "--outdir",
+            folder,
+            folder / ("motor." + extension + "x"),
+        )
     pdf = Canvas(str(folder / "motor.pdf"))
     pdf.drawString(50, 650, "Synthetic Training Document")
     pdf.save()

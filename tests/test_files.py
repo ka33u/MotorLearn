@@ -36,7 +36,7 @@ def test_files(admin, tmp_path):
         assert upload(admin, path.name, data) == vid
         if row["kind"] in ("office", "pdf"):
             assert admin.get(url + "preview.pdf").content.startswith(b"%PDF-")
-            assert info["info"]["pages"] == (2 if path.suffix == ".pptx" else 1)
+            assert info["info"]["pages"] == (2 if path.suffix in (".pptx", ".ppt") else 1)
             assert admin.get(url + "cover.jpg").content.startswith(b"\xff\xd8")
         if row["kind"] == "video":
             assert info["info"]["heights"] == [180]

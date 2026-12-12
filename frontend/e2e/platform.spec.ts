@@ -14,7 +14,7 @@ for (const width of [1440, 390]) {
     if (width < 850) await page.getByLabel("展开菜单").click();
     await page.getByText("切换到管理端").click();
     if (width < 850) await page.getByLabel("展开菜单").click();
-    await page.getByRole("link", { name: "组织与人员" }).click();
+    await page.getByRole("link", { name: "组织与人员", exact: true }).click();
     await expect(page.getByText("新增员工")).toBeVisible();
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth),
