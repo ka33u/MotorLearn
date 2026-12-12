@@ -719,3 +719,48 @@ pre {
 dialog:has(.viewer) {
   width: min(1000px, 95vw);
 }
+.unitline {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto auto;
+  gap: 12px;
+  align-items: center;
+}
+.study {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 272px;
+  gap: 18px;
+  align-items: start;
+}
+.outline {
+  grid-column: 2;
+  grid-row: 1/3;
+}
+.outline button {
+  white-space: normal;
+  text-align: left;
+  justify-content: flex-start;
+  width: 100%;
+  margin-top: 6px;
+}
+progress {
+  width: 100%;
+  height: 9px;
+  accent-color: var(--blue);
+}
+summary {
+  cursor: pointer;
+  color: var(--blue);
+  padding: 10px 0;
+}
+@media (max-width: 1050px) {
+  .study {
+    grid-template-columns: 1fr;
+  }
+  .outline {
+    grid-column: auto;
+    grid-row: auto;
+  }
+  .unitline {
+    grid-template-columns: 1fr 1fr;
+  }
+}

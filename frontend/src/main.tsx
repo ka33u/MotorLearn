@@ -1,3 +1,5 @@
+import { Courses, Learn } from "./Courses";
+import { LibraryBig, NotebookTabs } from "lucide-react";
 import { Resources } from "./Resources";
 import { FolderOpen } from "lucide-react";
 import { createRoot } from "react-dom/client";
@@ -193,7 +195,9 @@ function Home() {
 type Page = [string, string, typeof Bell, ComponentType, string?];
 const pages: Page[] = [
   ["/", "学习首页", BookOpen, Home],
+  ["/learn", "课程中心", LibraryBig, Learn],
   ["/admin", "管理概览", LayoutDashboard, Home, "*"],
+  ["/courses", "课程管理", NotebookTabs, Courses, "teach|review"],
   ["/resources", "课件资源库", FolderOpen, Resources, "teach|review"],
   ["/org", "组织与人员", Users, Org, "org"],
   ["/audit", "审计日志", ClipboardList, Audit, "audit"],
