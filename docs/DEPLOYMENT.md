@@ -8,3 +8,29 @@ Docker Compose 使用独立 db、init、api、worker、web。见 README。开发
 2. 运行 python -m scripts.backup backup /安全目录/本次备份 。目录须尚不存在。会生成 database.dump、storage 与 SHA-256 清单。另存于加密离线介质，密钥与配置分开保管。
 3. 用独立空库和未创建的卷目录重新设置环境变量。运行 python -m scripts.backup restore /安全目录/本次备份 。仅恢复可信备份。校验不符、目标目录存在或目标已有表会拒绝执行。恢复后清除旧会话。
 4. 在隔离环境先执行 alembic check，启动同版本服务并登录，核对授权、进度、成绩与课件。保留旧环境作为回退点。容器场景需要将命名卷挂到有 PostgreSQL 客户端的维护环境，提供可访问 db 的内网连接，勿把数据库端口公开。
+
+## 原生开发命令
+从源码根目录执行。需要可用的 Python 3.12、Node 22 或更新兼容版本、soffice、pdftoppm、ffmpeg。Windows 激活命令为 .venv\Scripts\Activate.ps1，外部程序必须在 PATH。PostgreSQL 连接格式为 postgresql+psycopg://用户名:密码@主机:端口/库名，用户名和密码保存在私有配置文件内，特殊字符需 URL 编码。
+
+```sh
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r tests/requirements.txt
+python scripts/configure.py
+# 如使用 PostgreSQL，在继续前将 .env 中的 DATABASE_URL 改为新建的空库
+cd frontend
+npm ci
+npm run build
+cd ..
+python -m scripts.launch
+```
+
+启动器执行迁移，首次写入角色与管理员，在前台启动本机 API、静态客户端与独立转换进程。Ctrl+C 停止后不清除数据。生产镜像只安装 backend/requirements.txt。前端代码变化后需重新构建，排查转换错误先确认本机依赖与 Worker 日志。
+
+## 这台 Mac 的工作区
+工作区已完成上述步骤，切勿再次初始化。根目录的「启动 MotorLearn.command」调用同一启动器。PostgreSQL 数据目录为 .local/pg，套接字在 /private/tmp/ml-pg-当前用户数字编号，端口标识为 55479，仅允许当前用户访问目录。启动器会在需要时重新启动此专用集群。停止 API 后可在本项目目录执行 pg_ctl -D .local/pg stop。文件卷在 .local/storage。验收脚本只在随机 ml_test_ 前缀的库内操作。它们只含合成数据，保留供诊断。
+
+## 内网 HTTPS 与容器
+Compose 的 init 执行迁移，成功后再启动服务。db、worker 与 api 均不映射宿主端口。web 仅在本机 8080 暴露。由企业网关持有企业证书并反向代理至该回环端口。也可在同一主机按 infrastructure/Caddyfile 配置 Caddy 内部 CA，设置 LMS_HOST 为已分配的内网域名，由企业 IT 在客户端信任对应 CA。切换 HTTPS 时在 .env 设 COOKIE_SECURE=true 并重建 api，严格限制可信代理，核验访问日志不会保存签名参数。不要直接暴露 8079。
+
+上线前在目标目录执行 docker compose config --quiet、docker compose build 与 docker compose up -d，检查 docker compose ps、docker compose logs init api worker 和 /api/health。配置内网可达的 ClamAV 服务与匹配的流长度限制，在隔离环境实际检查拦截和超时失败路径。首次拉取依赖需要联网，离线部署须预先在构建机准备镜像与依赖。未实测容器、Windows 与 Linux。

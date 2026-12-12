@@ -1,3 +1,4 @@
+import { Excel } from "./Excel";
 import { useEffect, useRef, useState } from "react";
 import { Plus, Timer } from "lucide-react";
 import {
@@ -66,6 +67,7 @@ export function Bank() {
   return (
     <>
       <Title title="题库与试卷" desc="试题按版本保存，组卷后按题目等权计分">
+        {tab === "试题" && <Excel kind="questions" />}
         <button onClick={() => set("新增试题")}>
           <Plus />
           新增试题

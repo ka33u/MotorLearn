@@ -138,6 +138,8 @@ def mine(s: DB, u: Actor):
 @router.post("/tasks/{tid}/remind")
 def remind(s: DB, u: Actor, tid: int):
     allow(u, "assign")
+    task = get(s, Task, tid)
+    require("report" in u.perms or get(s, Plan, task.plan).owner == u.id)
     count = 0
     for en in s.scalars(select(Enrollment).filter_by(task=tid)):
         info = describe(s, en)
@@ -154,14 +156,20 @@ def remind(s: DB, u: Actor, tid: int):
 
 
 def reports(s, u, dept, position, person, start, end):
-    allow(u, "report", "dept")
+    allow(u, "report", "dept", "assign")
     expire(s)
     q = (
         select(Enrollment, User)
         .join(User, User.id == Enrollment.user)
         .where(Enrollment.created >= start, Enrollment.created < end)
     )
-    if "report" not in u.perms:
+    if "report" not in u.perms and "assign" in u.perms:
+        q = (
+            q.join(Task, Task.id == Enrollment.task)
+            .join(Plan, Plan.id == Task.plan)
+            .where(Plan.owner == u.id)
+        )
+    elif "report" not in u.perms:
         scope = subtree(s, [u.dept]) if u.dept else set()
         q = q.where(Enrollment.dept.in_(scope), User.dept.in_(scope))
     if dept:

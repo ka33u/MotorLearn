@@ -17,3 +17,5 @@ jobs:
       - run: ruff check && pytest -q
       - run: cd frontend && npm ci && npm run build
       - run: python scripts/configure.py && docker compose config --quiet
+      - run: cd frontend && npx playwright install --with-deps chromium
+      - run: python -m scripts.browser

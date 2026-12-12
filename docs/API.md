@@ -10,3 +10,6 @@ GET /courses 查询可管理版本，POST /categories、/courses 与 /courses/{i
 * POST /start/{enrollment}/{paper} 创建或恢复，GET /attempts/{id} 读取。POST /attempts/{id}/save 或 submit 传 values 映射，键是题号，值为字符串数组。switched 标记切屏。超时仅结算已保存的内容。提交后再次提交只读结果。
 * GET /grading 查待阅非本人卷，POST /grading/{id} 传 points 映射，主观题每题 0 至 100。客观题完全匹配计 100，其他计 0。空白主观题 0 分。总分取各题算术平均保留两位小数。
 * GET /report 可按 dept、position、person、start、end 筛选，时间按名单创建时间左闭右开，excel=true 返回工作簿。部门权限要求指派快照与当前部门均在下属范围。
+
+## 批量导入
+GET /excel/employees 下载员工模板，GET /excel/questions 下载题库模板，追加 ?export=true 导出本人题目。POST 同一路径，multipart/form-data 字段 file 上传 XLSX。整批在同一事务中，校验失败不返回密码或其他输入内容。可用 python -m scripts.openapi 刷新离线接口描述 docs/openapi.json。运行时地址为 /api/openapi.json。

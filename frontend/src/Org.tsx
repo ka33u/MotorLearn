@@ -1,3 +1,4 @@
+import { Excel } from "./Excel";
 import { useState } from "react";
 import { Plus } from "lucide-react";
 import {
@@ -69,6 +70,7 @@ export function Org() {
   return (
     <>
       <Title title="组织与人员" desc="管理部门层级、员工岗位及角色权限">
+        {tab === "员工" && <Excel kind="employees" />}
         <button className="primary" onClick={() => show({})}>
           <Plus />
           新增{tab}

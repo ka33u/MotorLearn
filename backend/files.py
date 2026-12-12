@@ -143,8 +143,12 @@ def finish(s: DB, u: Actor, uid: int):
         return JSONResponse({"detail": "文件哈希不一致，请重新选择原件"}, 422)
     target = raw(actual)
     target.parent.mkdir(exist_ok=True, parents=True)
-    if not target.exists():
+    try:
         os.link(tmp, target)
+    except FileExistsError:
+        require(
+            target.is_file() and target.stat().st_size == row.size, "已存文件异常，请联系管理员", 409
+        )
     if row.asset:
         a = get(s, Asset, row.asset, True)
         require(a.owner == u.id)
