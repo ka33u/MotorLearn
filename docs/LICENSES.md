@@ -114,6 +114,7 @@
 | npm | @napi-rs/canvas-linux-x64-musl | 0.1.100 | MIT |
 | npm | @napi-rs/canvas-win32-arm64-msvc | 0.1.100 | MIT |
 | npm | @napi-rs/canvas-win32-x64-msvc | 0.1.100 | MIT |
+| npm | @noble/hashes | 2.0.1 | MIT |
 | npm | @playwright/test | 1.66.0 | Apache-2.0 |
 | npm | @rolldown/pluginutils | 1.0.0-rc.3 | MIT |
 | npm | @rollup/rollup-android-arm-eabi | 4.70.2 | MIT |
@@ -180,6 +181,7 @@
 | npm | playwright | 1.66.0 | Apache-2.0 |
 | npm | playwright-core | 1.66.0 | Apache-2.0 |
 | npm | postcss | 8.5.35 | MIT |
+| npm | prettier | 3.7.4 | MIT |
 | npm | react | 19.3.1 | MIT |
 | npm | react-dom | 19.3.1 | MIT |
 | npm | react-refresh | 0.18.0 | MIT |
