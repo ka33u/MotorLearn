@@ -1,3 +1,5 @@
+import { Resources } from "./Resources";
+import { FolderOpen } from "lucide-react";
 import { createRoot } from "react-dom/client";
 import { useState, type ComponentType } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -192,6 +194,7 @@ type Page = [string, string, typeof Bell, ComponentType, string?];
 const pages: Page[] = [
   ["/", "学习首页", BookOpen, Home],
   ["/admin", "管理概览", LayoutDashboard, Home, "*"],
+  ["/resources", "课件资源库", FolderOpen, Resources, "teach|review"],
   ["/org", "组织与人员", Users, Org, "org"],
   ["/audit", "审计日志", ClipboardList, Audit, "audit"],
   ["/settings", "系统设置", Settings2, Settings, "settings"],
@@ -207,7 +210,11 @@ function Shell() {
     [term, search] = useState("");
   const manager = !!me.permissions.length;
   const allowed = pages.filter(
-    (p) => !p[4] || (p[4] === "*" ? manager : me.permissions.includes(p[4])),
+    (p) =>
+      !p[4] ||
+      (p[4] === "*"
+        ? manager
+        : p[4].split("|").some((code) => me.permissions.includes(code))),
   );
   const current = allowed.find((p) => p[0] === loc.pathname) ?? allowed[0],
     PageView = current[3],

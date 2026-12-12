@@ -1,0 +1,322 @@
+import hashlib
+import hmac
+import os
+import re
+import time
+from pathlib import Path
+
+from fastapi import APIRouter, Request
+from fastapi.responses import FileResponse
+from pydantic import Field
+from sqlalchemy import select
+from starlette.concurrency import run_in_threadpool
+
+from .auth import DB, Actor, Form, Label, add, allow, audit, fields, get, require
+from .db import root
+from .models import (
+    Asset,
+    Chapter,
+    Course,
+    Edition,
+    Enrollment,
+    FileVersion,
+    Folder,
+    Job,
+    Review,
+    TaskCourse,
+    Unit,
+    Upload,
+)
+
+router = APIRouter(prefix="/api")
+types = {
+    "office": "ppt pptx doc docx xls xlsx",
+    "pdf": "pdf",
+    "video": "mp4 mov avi mkv wmv flv webm m4v",
+    "audio": "mp3 wav aac m4a",
+    "image": "jpg jpeg png gif webp",
+    "text": "txt md markdown html htm",
+    "archive": "zip",
+}
+kinds = {ext: kind for kind, extensions in types.items() for ext in extensions.split()}
+limit = int(os.getenv("MAX_UPLOAD_MB", "1024")) * 1024**2
+key = os.environ["SIGNING_KEY"].encode()
+if len(key) < 32:
+    raise ValueError("SIGNING_KEY 至少 32 字节")
+
+
+def raw(digest):
+    return root / "original" / digest[:2] / digest
+
+
+def output(vid):
+    return root / "preview" / str(vid)
+
+
+def can_read(s, u, v):
+    asset = get(s, Asset, v.asset)
+    if "review" in u.perms or (asset.owner == u.id and "teach" in u.perms):
+        return True
+    if not v.approved:
+        return False
+    q = (
+        select(Unit.id)
+        .join(Chapter, Chapter.id == Unit.chapter)
+        .join(Edition, Edition.id == Chapter.edition)
+        .where(Unit.version == v.id)
+    )
+    if "teach" in u.perms and s.scalar(
+        q.join(Course, Course.id == Edition.course).where(Course.owner == u.id)
+    ):
+        return True
+    return bool(
+        s.scalar(
+            q.join(TaskCourse, TaskCourse.edition == Edition.id)
+            .join(Enrollment, Enrollment.task == TaskCourse.task)
+            .where(Enrollment.user == u.id, Edition.status == "published")
+        )
+    )
+
+
+class Start(Form):
+    filename: Label
+    size: int = Field(gt=0, le=limit)
+    digest: str = Field(pattern="^[a-f0-9]{64}$")
+    asset: int | None = None
+
+
+@router.post("/uploads")
+def start(s: DB, u: Actor, b: Start):
+    allow(u, "teach")
+    require(
+        not re.search(r"[/\\:\x00-\x1f]", b.filename) and Path(b.filename).suffix[1:].lower() in kinds,
+        "文件名或格式不支持",
+        422,
+    )
+    if b.asset:
+        require(get(s, Asset, b.asset).owner == u.id)
+    row = s.scalar(select(Upload).filter_by(owner=u.id, **b.model_dump()).order_by(Upload.id.desc()))
+    if not row:
+        row = add(s, Upload, owner=u.id, **b.model_dump())
+    return fields(row, "received", "version")
+
+
+def chunk(s, u, uid, offset, data):
+    row = get(s, Upload, uid, True)
+    require(row.owner == u.id)
+    require(not row.version and row.received == offset, "偏移已变更，重新选择原文件继续", 409)
+    require(0 < len(data) <= 4 * 1024**2 and offset + len(data) <= row.size, "分片长度错误", 422)
+    tmp = root / f"upload-{uid}.part"
+    with tmp.open("r+b" if offset else "wb") as f:
+        f.seek(offset)
+        f.write(data)
+        f.truncate()
+        f.flush()
+        os.fsync(f.fileno())
+    row.received += len(data)
+    return {"received": row.received}
+
+
+@router.put("/uploads/{uid}")
+async def append(s: DB, u: Actor, uid: int, offset: int, request: Request):
+    allow(u, "teach")
+    size = request.headers.get("content-length", "")
+    require(size.isdigit() and int(size) <= 4 * 1024**2, "请按 4 MiB 以内分片上传", 413)
+    return await run_in_threadpool(chunk, s, u, uid, offset, await request.body())
+
+
+@router.post("/uploads/{uid}/finish")
+def finish(s: DB, u: Actor, uid: int):
+    allow(u, "teach")
+    row = get(s, Upload, uid, True)
+    require(row.owner == u.id)
+    if row.version:
+        return {"id": row.version, "duplicate": True}
+    tmp = root / f"upload-{uid}.part"
+    require(row.received == row.size and tmp.is_file(), "文件尚未传完", 409)
+    with tmp.open("rb") as f:
+        actual = hashlib.file_digest(f, "sha256").hexdigest()
+    if actual != row.digest:
+        row.received = 0
+        from fastapi.responses import JSONResponse
+
+        return JSONResponse({"detail": "文件哈希不一致，请重新选择原件"}, 422)
+    target = raw(actual)
+    target.parent.mkdir(exist_ok=True, parents=True)
+    if not target.exists():
+        os.link(tmp, target)
+    if row.asset:
+        a = get(s, Asset, row.asset, True)
+        require(a.owner == u.id)
+    else:
+        a = add(s, Asset, owner=u.id, name=row.filename)
+    old = s.scalar(select(FileVersion).filter_by(asset=a.id, digest=actual))
+    if not old:
+        seq = (
+            s.scalar(
+                select(FileVersion.seq)
+                .where(FileVersion.asset == a.id)
+                .order_by(FileVersion.seq.desc())
+            )
+            or 0
+        ) + 1
+        v = add(
+            s,
+            FileVersion,
+            asset=a.id,
+            filename=row.filename,
+            seq=seq,
+            digest=actual,
+            size=row.size,
+            kind=kinds[Path(row.filename).suffix[1:].lower()],
+        )
+        add(s, Job, version=v.id)
+        audit(s, u, "上传课件版本", v.id)
+    row.version = old.id if old else v.id
+    s.info.setdefault("cleanup", []).append(tmp)
+    s.flush()
+    return {"id": row.version, "duplicate": bool(old)}
+
+
+class FolderIn(Form):
+    name: Label
+    parent: int | None = None
+
+
+@router.post("/folders")
+def folder(s: DB, u: Actor, b: FolderIn):
+    allow(u, "teach")
+    if b.parent:
+        require(get(s, Folder, b.parent).owner == u.id)
+    return {"id": add(s, Folder, owner=u.id, **b.model_dump()).id}
+
+
+class Metadata(Form):
+    name: Label
+    folder: int | None = None
+    tags: str = Field(max_length=300)
+    downloadable: bool
+
+
+@router.put("/assets/{aid}")
+def metadata(s: DB, u: Actor, aid: int, b: Metadata):
+    allow(u, "teach")
+    a = get(s, Asset, aid)
+    require(a.owner == u.id)
+    if b.folder:
+        require(get(s, Folder, b.folder).owner == u.id)
+    for k, value in b.model_dump().items():
+        setattr(a, k, value)
+    audit(s, u, "更改课件权限与标签", aid)
+
+
+@router.get("/assets")
+def assets(s: DB, u: Actor, q: str = ""):
+    allow(u, "teach", "review")
+    stmt = (
+        select(Asset, FileVersion, Job)
+        .join(FileVersion, FileVersion.asset == Asset.id)
+        .join(Job, Job.version == FileVersion.id)
+        .order_by(FileVersion.id.desc())
+    )
+    if "review" not in u.perms:
+        stmt = stmt.where(Asset.owner == u.id)
+    if q:
+        stmt = stmt.where((Asset.name + Asset.tags + FileVersion.content).icontains(q, autoescape=True))
+    data = []
+    for a, v, j in s.execute(stmt):
+        data.append(
+            {
+                **fields(v, "filename", "seq", "size", "approved", "asset", "info", "kind"),
+                "owner": a.owner,
+                "folder": a.folder,
+                "tags": a.tags,
+                "name": a.name,
+                "downloadable": a.downloadable,
+                "state": j.status,
+                "progress": j.progress,
+                "error": j.error,
+                "references": list(
+                    s.scalars(
+                        select(Edition.title)
+                        .join(Chapter, Chapter.edition == Edition.id)
+                        .join(Unit, Unit.chapter == Chapter.id)
+                        .where(Unit.version == v.id)
+                        .distinct()
+                    )
+                ),
+            }
+        )
+    return {
+        "files": data,
+        "folders": [
+            fields(f, "name", "parent") for f in s.scalars(select(Folder).where(Folder.owner == u.id))
+        ],
+    }
+
+
+@router.post("/versions/{vid}/{action}")
+def process(s: DB, u: Actor, vid: int, action: str):
+    v = get(s, FileVersion, vid, True)
+    job = s.scalar(select(Job).filter_by(version=vid))
+    if action == "retry":
+        allow(u, "teach", "review")
+        require(can_read(s, u, v) and job.status == "failed", "只能重试失败任务", 409)
+        job.status, job.error, job.progress = "queued", "", 0
+    else:
+        allow(u, "review")
+        require(action == "approve" and job.status == "ready", "尚未完成转换", 409)
+        v.approved = True
+        add(s, Review, actor=u.id, entity="file", ref=vid, decision=action)
+    audit(s, u, "课件 " + action, vid)
+
+
+def sign(u, vid, expiry):
+    return hmac.digest(key, f"{u.id}:{u.session}:{vid}:{expiry}".encode(), "sha256").hex()
+
+
+@router.get("/access/{vid}")
+def access(s: DB, u: Actor, vid: int):
+    v = get(s, FileVersion, vid)
+    require(can_read(s, u, v))
+    require(s.scalar(select(Job.status).filter_by(version=vid)) == "ready", "未通过校验或仍在转换", 409)
+    expiry = int(time.time()) + 900
+    asset = get(s, Asset, v.asset)
+    return {
+        "base": f"/api/media/{vid}/{expiry}/{sign(u, vid, expiry)}/",
+        "info": v.info,
+        "kind": v.kind,
+        "download": asset.downloadable or asset.owner == u.id or "review" in u.perms,
+    }
+
+
+@router.get("/media/{vid}/{expiry}/{signature}/{filename}")
+def media(s: DB, u: Actor, vid: int, expiry: int, signature: str, filename: str):
+    require(
+        expiry >= time.time() and hmac.compare_digest(signature.encode(), sign(u, vid, expiry).encode())
+    )
+    v = get(s, FileVersion, vid)
+    require(can_read(s, u, v))
+    require(s.scalar(select(Job.status).filter_by(version=vid)) == "ready")
+    if filename == "original":
+        a = get(s, Asset, v.asset)
+        require(a.downloadable or a.owner == u.id or "review" in u.perms)
+        audit(s, u, "下载原件", vid)
+        return FileResponse(raw(v.digest), filename=v.filename, media_type="application/octet-stream")
+    require(
+        re.fullmatch(
+            r"(preview\.pdf|audio\.m4a|image\.png|cover\.jpg|content\.txt|\d+\.m3u8|\d+-\d+\.ts)",
+            filename,
+        ),
+        "文件不存在",
+        404,
+    )
+    path = output(vid) / filename
+    require(path.is_file() and not path.is_symlink(), "文件不存在", 404)
+    mime = {
+        ".m3u8": "application/vnd.apple.mpegurl",
+        ".ts": "video/mp2t",
+        ".txt": "text/plain",
+        ".m4a": "audio/mp4",
+    }
+    return FileResponse(path, media_type=mime.get(path.suffix))

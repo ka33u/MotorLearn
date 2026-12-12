@@ -24,3 +24,12 @@ Session = sessionmaker(engine, expire_on_commit=False)
 def db():
     with Session.begin() as s:
         yield s
+
+
+@event.listens_for(Session, "after_commit")
+def committed(s):
+    import contextlib
+
+    for entry in s.info.pop("cleanup", []):
+        with contextlib.suppress(OSError):
+            entry.unlink()

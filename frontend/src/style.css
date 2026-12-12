@@ -660,3 +660,62 @@ tr:last-child td {
     padding: 8px 10px;
   }
 }
+.drop {
+  display: grid;
+  text-align: center;
+  padding: 30px;
+  border: 1px dashed #7ca6ea;
+  color: var(--blue);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.drop svg {
+  margin: auto;
+  width: 32px;
+  height: 32px;
+}
+.viewer {
+  background: var(--card);
+  align-content: start;
+  overflow: auto;
+}
+.viewer:fullscreen {
+  padding: 18px;
+}
+.viewer img,
+.viewer video,
+.viewer audio {
+  width: 100%;
+  max-height: 72vh;
+  object-fit: contain;
+}
+.viewer video,
+.paper {
+  background: #091627;
+  border-radius: 7px;
+}
+.paper {
+  overflow: auto;
+  max-height: 68vh;
+}
+.paper canvas {
+  display: block;
+  margin: auto;
+}
+.viewer:fullscreen .paper {
+  max-height: 82vh;
+}
+pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+  line-height: 1.95;
+}
+.viewer pre {
+  padding: 20px;
+  background: var(--bg);
+  min-height: 230px;
+}
+dialog:has(.viewer) {
+  width: min(1000px, 95vw);
+}
