@@ -1,0 +1,19 @@
+name: verify
+on: [push, pull_request]
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    env:
+      DATABASE_URL: sqlite:///ci.db
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg libreoffice poppler-utils
+      - run: pip install -r tests/requirements.txt
+      - run: alembic upgrade head && alembic check && alembic downgrade base
+      - run: ruff check && pytest -q
+      - run: cd frontend && npm ci && npm run build
+      - run: python scripts/configure.py && docker compose config --quiet

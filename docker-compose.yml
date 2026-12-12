@@ -1,0 +1,76 @@
+name: motorlearn
+x-app: &app
+  DATABASE_URL: postgresql+psycopg://motor:${POSTGRES_PASSWORD:?run configure}@db/motorlearn
+  STORAGE: /data
+services:
+  db:
+    image: postgres:16-bookworm
+    networks: [internal]
+    environment:
+      POSTGRES_DB: motorlearn
+      POSTGRES_USER: motor
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run configure}
+    volumes: [pg:/var/lib/postgresql/data]
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U motor -d motorlearn]
+      interval: 5s
+      retries: 24
+    restart: unless-stopped
+  init:
+    build: {context: ., dockerfile: infrastructure/Dockerfile, target: api}
+    networks: [internal]
+    environment:
+      <<: *app
+      BOOTSTRAP_PASSWORD: ${BOOTSTRAP_PASSWORD:?run configure}
+      BOOTSTRAP_LOGIN: ${BOOTSTRAP_LOGIN:-admin}
+    depends_on:
+      db: {condition: service_healthy}
+    command: [sh, -c, "alembic upgrade head && python -m backend.seed"]
+    volumes: [storage:/data]
+  api:
+    build: {context: ., dockerfile: infrastructure/Dockerfile, target: api}
+    networks: [internal]
+    environment:
+      <<: *app
+      SIGNING_KEY: ${SIGNING_KEY:?run configure}
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-1024}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      TRUST_PROXY: "true"
+    depends_on:
+      init: {condition: service_completed_successfully}
+    volumes: [storage:/data]
+    restart: unless-stopped
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health')"]
+      interval: 10s
+      retries: 10
+  worker:
+    build: {context: ., dockerfile: infrastructure/Dockerfile, target: worker}
+    networks: [internal]
+    environment:
+      <<: *app
+      HLS_HEIGHTS: ${HLS_HEIGHTS:-360,720,1080}
+      SCAN_HOST: ${SCAN_HOST:-}
+    depends_on:
+      init: {condition: service_completed_successfully}
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 2
+    mem_limit: 2g
+    pids_limit: 128
+    tmpfs: ["/tmp:size=1024m,mode=1777"]
+    volumes: [storage:/data]
+    restart: unless-stopped
+  web:
+    build: {context: ., dockerfile: infrastructure/Dockerfile, target: web}
+    ports: ["127.0.0.1:8080:80"]
+    networks: [default,internal]
+    depends_on:
+      api: {condition: service_healthy}
+    restart: unless-stopped
+networks:
+  internal: {internal: true}
+volumes:
+  pg:
+  storage:

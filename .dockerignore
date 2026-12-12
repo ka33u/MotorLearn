@@ -1,0 +1,12 @@
+*
+!backend/
+!workers/
+!migrations/
+!alembic.ini
+!scripts/
+!frontend/
+!infrastructure/
+frontend/node_modules
+frontend/dist
+frontend/test-results
+**/__pycache__
