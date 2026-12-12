@@ -9,6 +9,7 @@ click==8.5.1
 defusedxml==0.7.1
 et_xmlfile==2.0.0
 fastapi==0.168.0
+greenlet==3.5.6 ; sys_platform == "linux"
 h11==0.16.0
 idna==3.22
 Mako==1.4.3

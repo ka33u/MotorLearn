@@ -110,3 +110,7 @@ WHISPER_LANGUAGE=auto .venv/bin/python frontend/field/employee.py --recognition
 [OpenAI Whisper](https://github.com/openai/whisper/blob/main/LICENSE)、[whisper.cpp](https://github.com/ggml-org/whisper.cpp/blob/master/LICENSE)、[pywhispercpp 1.5.1](https://pypi.org/project/pywhispercpp/1.5.1/)及[模型仓库](https://huggingface.co/ggerganov/whisper.cpp)均标示 MIT。[Tesseract](https://github.com/tesseract-ocr/tesseract/blob/main/LICENSE)与[上游快速语言包](https://github.com/tesseract-ocr/tessdata_fast/blob/main/LICENSE)标示 Apache-2.0。Vision 使用 macOS 系统框架，仓库仅含调用源码。
 
 独立环境中其余依赖按本机包元数据记录。certifi 为 MPL-2.0，charset-normalizer、platformdirs、urllib3 为 MIT，idna 为 BSD-3-Clause，NumPy 列出 BSD-3-Clause、0BSD、MIT、Zlib 与 CC0-1.0，requests 为 Apache-2.0，tqdm 为 MPL-2.0 与 MIT。分发镜像或第三方依赖时还应核对对应平台实际安装包中的许可及版权声明。源码包不包含模型、样本、已编译助手或虚拟环境。
+
+## Linux ARM64 容器复测
+
+本机 Docker 验收库由原始空库创建。Tesseract 从合成图片识别并检索到 1500。随后在只读模型卷挂载已校验的同一权重，上传相同 SHA-256 的 NASA 视频。分片上传、转换、语音识别和轮询至就绪共约 91 秒。最终产生英文字幕草稿 118 条，WebVTT 条目数与接口一致。未校对审批返回 409。不同运行环境与引擎的字幕分段可能不同，不能用条数衡量识别质量。识别大约在第 35 秒开始，界面在此阶段显示「正在生成字幕」，允许关闭该页面。未对该批字幕逐句人工校正。

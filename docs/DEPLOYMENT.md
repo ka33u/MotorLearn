@@ -33,4 +33,40 @@ python -m scripts.launch
 ## 内网 HTTPS 与容器
 Compose 的 init 执行迁移，成功后再启动服务。db、worker 与 api 均不映射宿主端口。web 仅在本机 8080 暴露。由企业网关持有企业证书并反向代理至该回环端口。也可在同一主机按 infrastructure/Caddyfile 配置 Caddy 内部 CA，设置 LMS_HOST 为已分配的内网域名，由企业 IT 在客户端信任对应 CA。切换 HTTPS 时在 .env 设 COOKIE_SECURE=true 并重建 api，严格限制可信代理，核验访问日志不会保存签名参数。不要直接暴露 8079。
 
-上线前在目标目录执行 docker compose config --quiet、docker compose build 与 docker compose up -d，检查 docker compose ps、docker compose logs init api worker 和 /api/health。配置内网可达的 ClamAV 服务与匹配的流长度限制，在隔离环境实际检查拦截和超时失败路径。首次拉取依赖需要联网，离线部署须预先在构建机准备镜像与依赖。未实测容器、Windows 与 Linux。
+上线前在目标目录执行 docker compose config --quiet、docker compose build 与 docker compose up -d，检查 docker compose ps、docker compose logs init api worker 和 /api/health。配置内网可达的 ClamAV 服务与匹配的流长度限制，在隔离环境实际检查拦截和超时失败路径。首次拉取依赖需要联网，离线部署须预先在构建机准备镜像与依赖。本轮已在 Colima 内的 Linux ARM64 容器验收，Windows 和其他部署环境仍需独立测试。
+
+## 0.3 本机入口
+
+三个入口均仅绑定 127.0.0.1。课件、账号、会话和存储独立，修改一个实例的密码不会更新另外两个。新实例只初始化管理员，测试课程使用另外的临时库。请及时修改初始密码，配置文件只供本机管理员查看。
+
+|用途|入口|启动器|本机配置|
+|---|---|---|---|
+|Docker 试用，Tesseract、Whisper|http://127.0.0.1:8080|启动 Docker 试用.command|.local/deploy03/docker.env|
+|原生既有数据|http://127.0.0.1:8079|启动 MotorLearn.command|.env|
+|独立 HTTPS 验证，Vision、Whisper|https://127.0.0.1:8443|启动 HTTPS 试用.command|.local/pilot03/pilot.env|
+
+原生服务由启动器前台托管，使用 Ctrl+C 停止。HTTPS 入口使用自己的本地 CA，没有修改 macOS 信任库，浏览器可能提示不受信任。仅核对过指纹的测试客户端可使用根证书，勿跳过验证或分发私钥。可从项目根目录验证。
+
+```sh
+curl --noproxy '*' --cacert .local/pilot03/data/caddy/pki/authorities/local/root.crt https://127.0.0.1:8443/api/health
+```
+
+本机 Docker 由 Colima 专用配置 motorlearn 提供，4 核、6 GiB 内存，未挂载主机个人目录。下列命令只管理此次部署，避免在同目录里误用原生 .env。停止会保留数据卷。重启可使用启动器。
+
+```sh
+export DOCKER_CONFIG="$PWD/.local/docker-client"
+export DOCKER_HOST="unix://$HOME/.colima/motorlearn/docker.sock"
+export COMPOSE_PROJECT_NAME=motorlearn03
+docker compose --env-file .local/deploy03/docker.env ps -a
+docker compose --env-file .local/deploy03/docker.env stop
+```
+
+默认配置从 Docker Hub 拉取基础镜像。本次使用 `BASE_REGISTRY=public.ecr.aws/docker/library/`。本机 Colima 虚拟机首次启动存在无效的 resolv.conf 链接，已在该虚拟机内保留原链接并恢复其 DHCP 指定网关解析。Mac 网络配置未改变。构建会自动识别 infrastructure/wheelhouse 里的本地 wheel 包，目录存在时只使用该目录安装 Python 依赖。需按目标平台及 Python 3.12 准备完整依赖，使用 Whisper 时还需识别依赖。该本机缓存不包含在 Git 和交付包中。无此目录时从软件包索引安装。
+
+新部署默认启用容器 OCR，语音功能按[识别说明](RECOGNITION.md)另行安装。本机使用命名卷 motorlearn03_models 的只读挂载，校验后写入模型，未把权重打入镜像。转换服务以 UID 10001 运行，只读根文件系统，临时目录使用 tmpfs，受 2 核和 2 GiB 内存限制。API、数据库和转换服务不映射宿主机端口。
+
+## 独立验收和内网接入
+
+对全新测试项目使用独立配置、项目名、回环端口和卷。先生成合成材料 `python -m samples.generate` 和 `python -m samples.step_slides`。待服务就绪后运行 `python -m scripts.compose_check --env-file .local/deploy03/check.env --port 8081 --samples .local/samples`。脚本会写入并审批合成课件，只能用于空测试库。该端口不作为常驻入口。
+
+局域网验证需另行确认设备和访问范围。原生试用入口支持 `python -m scripts.https_pilot --address 本机私有IPv4 --network 授权网段CIDR --recognize`，仅可绑定指定本机地址，允许范围限包含该地址的私有 IPv4 子网，最大 /16。不指定时仅允许本机。还需提前落实终端信任、网络访问控制和可信材料范围。该入口不用于直接发布到公网。

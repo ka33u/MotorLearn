@@ -1,8 +1,9 @@
 # 依赖许可清单
-来自当前虚拟环境与 npm 锁文件的声明，含开发工具和平台可选包。未复制参考 LMS 源码。发布前保留各包版权和许可声明，特别复核 psycopg 的 LGPL、[FFmpeg 构建选项与 GPL](https://ffmpeg.org/legal.html)、[LibreOffice 许可](https://www.libreoffice.org/licenses/)、Poppler 与编解码专利。多媒体工具通过外部进程调用，清单不代表法律意见或镜像再分发许可。
+来自当前虚拟环境与 npm 锁文件的声明，含开发工具和平台可选包。本地识别的独立依赖及权重见[识别说明](RECOGNITION.md)。未复制参考 LMS 源码。发布前保留各包版权和许可声明，特别复核 psycopg 的 LGPL、[FFmpeg 构建选项与 GPL](https://ffmpeg.org/legal.html)、[LibreOffice 许可](https://www.libreoffice.org/licenses/)、Poppler 与编解码专利。多媒体工具通过外部进程调用，清单不代表法律意见或镜像再分发许可。
 
 |来源|依赖|版本|声明|
 |---|---|---|---|
+| Python Linux | greenlet | 3.5.6 | MIT AND PSF-2.0 |
 | Python | Mako | 1.4.3 | MIT |
 | Python | MarkupSafe | 3.0.4 | BSD-3-Clause |
 | Python | PyYAML | 6.0.4 | MIT |

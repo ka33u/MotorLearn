@@ -162,10 +162,22 @@ export function Resources() {
             大小: (r) => (r.size / 1048576).toFixed(2) + " MB",
             状态: (r) => (
               <div className="asset-state">
-                <span className={r.error ? "danger" : "tag"}>
-                  {r.approved ? "已审核" : labels[r.state]}
-                  {r.state === "running" ? " " + r.progress + "%" : ""}
-                </span>
+                {r.state === "running" &&
+                ((r.kind === "video" && r.progress === 99) ||
+                  (["image", "office", "pdf"].includes(r.kind) &&
+                    r.progress >= 96)) ? (
+                  <>
+                    <span className="tag">
+                      {r.kind === "video" ? "正在生成字幕" : "正在识别文字"}
+                    </span>
+                    <small>后台处理中，可以离开此页。</small>
+                  </>
+                ) : (
+                  <span className={r.error ? "danger" : "tag"}>
+                    {r.approved ? "已审核" : labels[r.state]}
+                    {r.state === "running" ? " " + r.progress + "%" : ""}
+                  </span>
+                )}
                 {r.error && <small className="danger">{r.error}</small>}
                 {r.info.captions && (
                   <small>

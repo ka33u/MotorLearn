@@ -11,7 +11,7 @@ jobs:
         with: {python-version: '3.12'}
       - uses: actions/setup-node@v4
         with: {node-version: '22'}
-      - run: sudo apt-get update && sudo apt-get install -y ffmpeg libreoffice poppler-utils
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg libreoffice poppler-utils fonts-noto-cjk
       - run: pip install -r tests/requirements.txt
       - run: alembic upgrade head && alembic check && alembic downgrade base
       - run: ruff check && pytest -q
@@ -19,3 +19,13 @@ jobs:
       - run: python scripts/configure.py && docker compose config --quiet
       - run: cd frontend && npx playwright install --with-deps chromium
       - run: python -m scripts.browser
+      - run: python frontend/field/employee.py --practice
+      - name: Test a fresh disposable Compose stack
+        run: |
+          set -eu
+          python -m samples.generate
+          python -m samples.step_slides
+          mv .env .local/compose-test.env
+          export COMPOSE_PROJECT_NAME=motorlearn_ci
+          docker compose --env-file .local/compose-test.env up --build -d --wait --wait-timeout 150
+          python -m scripts.compose_check --env-file .local/compose-test.env --port 8080 --samples .local/samples
