@@ -1,3 +1,5 @@
+import { SkillAdmin } from "./SkillAdmin";
+import { BadgeCheck } from "lucide-react";
 import { MyPath, PathAdmin } from "./Paths";
 import { Route as MapRoute } from "lucide-react";
 import { Home, Admin, Profile } from "./Home";
@@ -206,6 +208,7 @@ const pages: Page[] = [
   ["/bank", "题库与试卷", FileQuestion, Bank, "teach"],
   ["/reports", "培训管理", ChartNoAxesCombined, Reports, "report|dept|assign"],
   ["/paths", "岗位地图", MapRoute, PathAdmin, "assign"],
+  ["/skills", "技能认证", BadgeCheck, SkillAdmin, "report|dept"],
   ["/grading", "人工阅卷", FilePenLine, Grading, "grade"],
   ["/resources", "课件资源库", FolderOpen, Resources, "teach|review"],
   ["/org", "组织与人员", Users, Org, "org"],

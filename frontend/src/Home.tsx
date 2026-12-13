@@ -14,7 +14,8 @@ import {
   ListChecks,
   ChevronRight,
 } from "lucide-react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
+import { SkillProfile, SkillLink } from "./SkillProfile";
 import { Motor } from "./Motor";
 import {
   CourseCard,
@@ -134,6 +135,7 @@ export function Home() {
         <Motor />
       </div>
       <JourneyLink />
+      <SkillLink />
       {(all.length > 0 || total > 0) && (
         <section className="week-study">
           <div>
@@ -291,6 +293,32 @@ export function Home() {
   );
 }
 export function Profile() {
+  const [params] = useSearchParams();
+  const skills = params.get("tab") === "skills";
+  const me = useMe();
+  if (skills && params.has("certificate")) return <SkillProfile />;
+  return (
+    <>
+      <Title
+        title="学习档案"
+        desc={me.name + " · " + me.login + " · " + me.roleNames.join("、")}
+      />
+      <nav className="row record-tabs" aria-label="档案类型">
+        <Link aria-current={!skills ? "page" : undefined} to="/profile">
+          学习记录
+        </Link>
+        <Link
+          aria-current={skills ? "page" : undefined}
+          to="/profile?tab=skills"
+        >
+          技能与证书
+        </Link>
+      </nav>
+      {skills ? <SkillProfile /> : <LearningRecord />}
+    </>
+  );
+}
+function LearningRecord() {
   const me = useMe(),
     { learning, tasks, courses, all, exams } = useStudy();
   if (!learning.data || !tasks.data)
@@ -302,10 +330,6 @@ export function Profile() {
     );
   return (
     <>
-      <Title
-        title="学习档案"
-        desc={me.name + " · " + me.login + " · " + me.roleNames.join("、")}
-      />
       <Stats
         items={[
           ["累计有效学习", span(learning.data.seconds), Clock3],
