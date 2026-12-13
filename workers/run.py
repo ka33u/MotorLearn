@@ -12,6 +12,7 @@ from sqlalchemy import or_, select
 from backend.archives import check_zip
 from backend.db import Session, root
 from backend.models import Asset, FileVersion, Job, Message
+from backend.renewals import run_due
 from backend.scanning import scan
 from workers.documents import document
 from workers.media import audiovisual
@@ -119,8 +120,23 @@ def once():
     return True
 
 
+def check_renewals():
+    try:
+        with Session.begin() as session:
+            counts = run_due(session)
+        if any(counts.values()):
+            logging.info("证书到期检查 %s", counts)
+        return time.monotonic() + 3600
+    except Exception:
+        logging.exception("证书到期检查失败，稍后重试")
+        return time.monotonic() + 60
+
+
 if __name__ == "__main__":
+    next_check = 0
     while True:
+        if time.monotonic() >= next_check:
+            next_check = check_renewals()
         try:
             if not once():
                 time.sleep(2)

@@ -277,9 +277,14 @@ def reopen(s: DB, u: Actor, enrollment: int):
     task = get(s, Task, en.task, True)
     plan = get(s, Plan, task.plan)
     require("report" in u.perms or plan.owner == u.id)
-    require(task.audience.get("path_stage"), "仅支持岗位阶段任务", 409)
+    renewal = task.audience.get("renewal_certificate")
+    require(task.audience.get("path_stage") or renewal, "仅支持岗位或技能复训任务", 409)
     employee = get(s, User, en.user, True)
-    require(employee.active and employee.position == task.audience["path_position"], "员工已离岗", 409)
+    require(
+        employee.active and (renewal or employee.position == task.audience["path_position"]),
+        "员工已离岗",
+        409,
+    )
     pid = s.scalar(select(TaskExam.paper).filter_by(task=task.id))
     require(pid, "阶段未设置考试", 409)
     history = list(s.scalars(select(Attempt).filter_by(enrollment=en.id, paper=pid)))
@@ -300,7 +305,7 @@ def reopen(s: DB, u: Actor, enrollment: int):
     audit(
         s,
         u,
-        "开放岗位补考",
+        "开放复训补考" if renewal else "开放岗位补考",
         f"任务 {task.id} / 原截止 {previous} / 新截止 {task.due} / 增加 {int(exhausted)} 次",
     )
     return {"due": task.due, "extra_tries": extra + int(exhausted)}

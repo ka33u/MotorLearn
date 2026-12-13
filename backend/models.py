@@ -415,6 +415,13 @@ class Skill(Row):
     __tablename__ = "skills"
     title = name()
     levels = obj(list)
+    category = col(String(160), nullable=False, default="通用")
+    paper = col(ForeignKey("papers.id"), nullable=True, index=True)
+    project = col(ForeignKey("practical_projects.id"), nullable=True, index=True)
+    edition = col(ForeignKey("course_versions.id"), nullable=True, index=True)
+    owner = col(ForeignKey("users.id"), nullable=True, index=True)
+    days = num(365)
+    __table_args__ = (Index("skill_category_title", "category", "title", unique=True),)
 
 
 class Requirement(Row):
@@ -442,6 +449,18 @@ class Certificate(Row):
     title = name()
     serial = col(String(100), unique=True, nullable=False)
     expires = col(Float)
+    issuer = txt()
+    revoked = col(Float)
+    reason = txt()
+
+
+class Renewal(Row):
+    __tablename__ = "renewals"
+    certificate = fk("certificates")
+    enrollment = fk("enrollments", True)
+    warned = col(Float)
+    expired = col(Float)
+    __table_args__ = (UniqueConstraint("certificate"), UniqueConstraint("enrollment"))
 
 
 class Article(Row):

@@ -132,12 +132,15 @@ def describe(s, en):
         "seconds": round(seconds, 1),
         "overdue": not done and time.time() > t.due,
         "can_reopen": bool(
-            t.audience.get("path_stage")
+            (t.audience.get("path_stage") or t.audience.get("renewal_certificate"))
             and exams
             and not exams[0]["passed"]
             and (time.time() > t.due or len(exams[0]["history"]) >= exams[0]["tries"])
             and all(a["state"] == "graded" for a in exams[0]["history"])
-            and t.audience["path_position"] == get(s, User, en.user).position
+            and (
+                t.audience.get("renewal_certificate")
+                or t.audience["path_position"] == get(s, User, en.user).position
+            )
             and get(s, User, en.user).active
         ),
     }

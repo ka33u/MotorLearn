@@ -25,6 +25,7 @@ from .models import (
     Position,
     Progress,
     Review,
+    Skill,
     Unit,
     User,
 )
@@ -137,6 +138,9 @@ def transition(
     }[action]
     require(e.status == source, "版本状态已变化", 409)
     if action == "retire":
+        binding = s.scalar(select(Skill.title).where(Skill.edition == eid).limit(1))
+        if binding:
+            require(False, f"该版本用于《{binding}》技能复训，暂不能下架", 409)
         for stage in s.scalars(select(PathStage)):
             if eid in stage.requirements["courses"]:
                 name = get(s, Position, stage.position).name
