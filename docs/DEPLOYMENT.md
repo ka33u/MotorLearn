@@ -35,7 +35,15 @@ Compose 的 init 执行迁移，成功后再启动服务。db、worker 与 api �
 
 上线前在目标目录执行 docker compose config --quiet、docker compose build 与 docker compose up -d，检查 docker compose ps、docker compose logs init api worker 和 /api/health。配置内网可达的 ClamAV 服务与匹配的流长度限制，在隔离环境实际检查拦截和超时失败路径。首次拉取依赖需要联网，离线部署须预先在构建机准备镜像与依赖。本轮已在 Colima 内的 Linux ARM64 容器验收，Windows 和其他部署环境仍需独立测试。
 
-## 0.4 本机入口
+## 0.5 升级
+
+先停写并完整备份业务库和文件，保留原镜像、配置及离线模型。先在独立库验证升级。使用部署对应的环境变量，原生进程先执行 `alembic upgrade head` 和 `alembic check`，再启动同版本 API、Worker 和网页。Compose 的 init 服务负责升级。核对 /api/health 中 revision 为 0002、/api/openapi.json 的版本为 0.5.0，并确认 Worker 有权连接同一数据库。禁止将试验脚本指向业务库。
+
+0002 为历史技能补入通用分类。同名技能保留首条，其余以“历史分类 · 记录编号”分组，原名称与关联保持不变。旧技能缺少考核绑定的情况需要单独整理。停写期间可在临时库验证 `alembic downgrade 0001`。此命令移除复训记录、技能绑定及作废标记，0.5 业务写入后不能依靠降级还原这些信息。业务回退应恢复配套备份与旧版本，并单独核对升级后的增量。
+
+## 本机入口
+
+这次更新正在运行的 Docker 8080。原生和 HTTPS 入口使用独立数据库，本轮未启动也未迁移。首次切换新版前先各自备份，启动器将执行升级。
 
 沿用 0.3 数据卷和目录名，数据库结构不变。新配置的 HLS_HEIGHTS 默认 180,360,720,1080，增加低带宽档会多占转码时间和存储空间。原生现有 .env 如明确指定档位仍按原值处理。历史课件不会重新转换。业务 API 和 Worker 均接受可选 SCAN_HOST，配置后请验证两端均可连接扫描服务。部署后端与前端需同步更新。
 

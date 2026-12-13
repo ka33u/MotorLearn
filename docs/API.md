@@ -39,3 +39,21 @@ GET /excel/employees 下载员工模板，GET /excel/questions 下载题库模�
 - POST /units/{unit_id}/bookmarks 提交 at、可选 body，按用户与单元保存。DELETE /notes/{nid} 只允许删除本人笔记。GET /assets 增加排队中的 ahead、waiting 和处理尝试次数 attempts、更新时间 updated。
 - GET /paths 查询本人的岗位阶段。GET /paths/setup?position=… 查询配置及候选。POST /paths 以 position、level、title、goal、days、courses 和可选 paper 顺序发布。POST /paths/{enrollment}/reopen 为符合条件的员工开放一次岗位补考或延期，需指派权限，操作范围受任务所有者或全局报表权限控制。
 - POST /practice/{id}/submit-files 接受 multipart 表单。GET /practice/{id}/evidence/{submission}/{index} 按任务、轮次和序号鉴权，详见 [实操](PRACTICE.md)。完整字段见 [OpenAPI](openapi.json)。
+
+## 0.5 技能与证书
+
+接口统一位于 /api/skills，需要登录，修改请求仍须 X-MotorLearn 校验。请求结构见 [OpenAPI](openapi.json)，权限见[角色说明](SKILLS_05.md)。
+
+|方法与路径|用途|
+|---|---|
+|GET /mine|本人当前岗位要求、实际等级、差距、证书、评定记录与证据状态|
+|GET /manage|当前权限范围内的在职人员矩阵、岗位要求、储备、内外部证书和管理选项|
+|GET /people/{uid}|授权员工的技能和证书明细。checks 提供当前可用考试、实操及最后一条签核或退回记录编号|
+|POST /catalog|新增分类下的技能，绑定等级名称列表、试卷、项目、有效天数、可选复训课程版本|
+|POST /requirements|按岗位与技能更新目标等级。0 表示移除要求|
+|POST /decide|提交 user、skill、level、approve、observation、comment、attempt、submission、previous。服务端复核范围、证据、成绩、时序与重复提交。previous 初次为 0，冲突时重新获取明细|
+|POST /external|登记员工外部资质 title、issuer、serial 和未来到期时间 expires|
+|POST /certificates/{cid}/revoke|按证书编号对应的内部 id 作废，reason 必填|
+|POST /sweep|立即检查证书到期，返回本次临期提醒、到期提醒和复训指派数|
+
+技能认证复用 POST /api/paths/{enrollment}/reopen 对未通过且已逾期或用尽次数的复训任务开放补考。新的签核不能使用同一试卷的其他指派替代已下发的复训名单。
